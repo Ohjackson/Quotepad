@@ -1,0 +1,155 @@
+import XCTest
+@testable import Quotepad
+
+final class TodoCommandTests: XCTestCase {
+    func testTitleAfterTrigger() {
+        XCTAssertEqual(TodoCommand.title(in: "/t buy milk"), "buy milk")
+        XCTAssertEqual(TodoCommand.title(in: "  /T   buy milk  "), "buy milk")
+        XCTAssertEqual(TodoCommand.title(in: "/ㅅ 기획서 쓰기"), "기획서 쓰기")
+    }
+
+    func testNotACommand() {
+        XCTAssertNil(TodoCommand.title(in: "/t"))
+        XCTAssertNil(TodoCommand.title(in: "/t   "))
+        XCTAssertNil(TodoCommand.title(in: "/table x"))
+        XCTAssertNil(TodoCommand.title(in: "note /t buy milk"))
+    }
+
+    func testSentLine() {
+        XCTAssertEqual(TodoCommand.sentLine("buy milk"), "~~buy milk~~ ✓")
+    }
+}
+
+@MainActor
+final class SentLineTests: XCTestCase {
+    func testFindsWholeLineOnly() {
+        let text = "/t buy milk now\n/t buy milk\nend" as NSString
+        let range = AppDelegate.wholeLineRange(of: "/t buy milk", in: text)
+        XCTAssertEqual(range, NSRange(location: 16, length: 11))
+    }
+
+    func testLastLineWithoutNewline() {
+        let text = "a\n/t x" as NSString
+        XCTAssertEqual(AppDelegate.wholeLineRange(of: "/t x", in: text), NSRange(location: 2, length: 4))
+        XCTAssertNil(AppDelegate.wholeLineRange(of: "/t y", in: text))
+    }
+}
+
+@MainActor
+final class MCPParsingTests: XCTestCase {
+    func testEventStreamReplyPicksMatchingID() {
+        let body = """
+        event: message
+        data: {"jsonrpc":"2.0","method":"notifications/progress","params":{}}
+
+        event: message
+        data: {"jsonrpc":"2.0","id":3,"result":{"tools":[]}}
+
+
+        """
+        let reply = MCPClient.eventStreamReply(Data(body.utf8), id: 3)
+        XCTAssertNotNil(reply?["result"])
+        XCTAssertNil(MCPClient.eventStreamReply(Data(body.utf8), id: 4))
+    }
+
+    func testResourceMetadataFromChallenge() {
+        let header = #"Bearer realm="x", resource_metadata="https://example.com/.well-known/oauth-protected-resource/mcp", scope="todos""#
+        XCTAssertEqual(OAuth.parameter("resource_metadata", in: header),
+                       "https://example.com/.well-known/oauth-protected-resource/mcp")
+        XCTAssertNil(OAuth.parameter("error", in: header))
+    }
+
+    func testBase64URLHasNoPadding() {
+        XCTAssertEqual(OAuth.base64URL(Data([0xfb, 0xff])), "-_8")
+    }
+
+    func testOriginDropsPath() {
+        XCTAssertEqual(OAuth.origin(of: URL(string: "https://example.com:8443/api/mcp")!).absoluteString,
+                       "https://example.com:8443")
+    }
+}
+
+final class TodoSheetTests: XCTestCase {
+    private let todos = [
+        RemoteTodo(id: "a", title: "Plan", parentID: nil),
+        RemoteTodo(id: "b", title: "Outline", parentID: "a"),
+        RemoteTodo(id: "c", title: "Mail", parentID: "gone"),
+    ]
+
+    func testLinesNestChildrenAndEndWithAnEmptyItem() {
+        let lines = TodoSheet.lines(for: todos, draft: TodoDraft(done: ["b"], added: [
+            NewTodo(title: "Step", parentID: "a"), NewTodo(title: "New", children: ["Sub"]),
+        ]))
+        XCTAssertEqual(lines, [
+            .init(text: "- [ ] Plan", id: "a"),
+            .init(text: "\t- [x] Outline", id: "b"),
+            .init(text: "\t- [ ] Step", id: nil),
+            .init(text: "- [ ] Mail", id: "c"),
+            .init(text: "- [ ] New", id: nil),
+            .init(text: "\t- [ ] Sub", id: nil),
+            .init(text: "- [ ] ", id: nil),
+        ])
+    }
+
+    func testDraftTakesCheckedTodosAndFilledNewLines() {
+        let draft = TodoSheet.draft(from: [
+            .init(text: "- [x] Plan", id: "a"),
+            .init(text: "\t- [ ] Outline", id: "b"),
+            .init(text: "- [ ] Buy milk ", id: nil),
+            .init(text: "- [x] done here already", id: nil),
+            .init(text: "plain line", id: nil),
+            .init(text: "- [ ] ", id: nil),
+            .init(text: "", id: nil),
+        ])
+        XCTAssertEqual(draft, TodoDraft(done: ["a"], added: [NewTodo(title: "Buy milk"), NewTodo(title: "plain line")]))
+    }
+
+    func testIndentedNewLinesBecomeSteps() {
+        let draft = TodoSheet.draft(from: [
+            .init(text: "- [ ] Plan", id: "a"),
+            .init(text: "\t- [ ] Under plan", id: nil),
+            .init(text: "\t\t- [ ] Its step", id: nil),
+            .init(text: "- [ ] Trip", id: nil),
+            .init(text: "\t- [ ] Pack", id: nil),
+            .init(text: "\t\t- [ ] Socks", id: nil),
+            .init(text: "    - [ ] Tickets", id: nil),
+            .init(text: "- [ ] ", id: nil),
+        ])
+        XCTAssertEqual(draft.added, [
+            NewTodo(title: "Under plan", children: ["Its step"], parentID: "a"),
+            NewTodo(title: "Trip", children: ["Pack", "Socks", "Tickets"]),
+        ])
+        XCTAssertEqual(draft.addedCount, 6)
+    }
+
+    func testOldDraftsWithPlainTitlesStillLoad() throws {
+        let draft = try JSONDecoder().decode(TodoDraft.self, from: Data(#"{"done":[],"added":["Buy milk"]}"#.utf8))
+        XCTAssertEqual(draft.added, [NewTodo(title: "Buy milk")])
+    }
+
+    @MainActor
+    func testPayloadSplitsStepsPastTheLimit() {
+        let item = NewTodo(title: "Trip", children: (1...12).map { "s\($0)" })
+        let payload = TodoService.payload(for: item)
+        XCTAssertEqual(payload.count, 3)
+        XCTAssertEqual((payload[0]["children"] as? [[String: String]])?.count, 10)
+        XCTAssertEqual(payload[2]["title"] as? String, "s12")
+    }
+
+    func testParse() {
+        XCTAssertEqual(TodoSheet.parse("\t- [X] Outline").checked, true)
+        XCTAssertEqual(TodoSheet.parse("- [ ]").title, "")
+        XCTAssertEqual(TodoSheet.parse("* [ ] a [x] b").title, "a [x] b")
+    }
+
+    func testBoxIsFoundOnTheLineOnly() {
+        let text = "intro\n\t- [ ] Outline" as NSString
+        XCTAssertNil(TodoSheet.box(inLineAt: 2, of: text))
+        XCTAssertEqual(TodoSheet.box(inLineAt: 10, of: text), NSRange(location: 9, length: 3))
+    }
+
+    @MainActor
+    func testRemovingTakesChildrenAlong() {
+        XCTAssertEqual(TodoEditorView.removing(["a"], from: todos).map(\.id), ["c"])
+    }
+}
