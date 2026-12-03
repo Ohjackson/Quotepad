@@ -5,6 +5,7 @@ let package = Package(
     name: "Quotepad",
     platforms: [.macOS(.v13)],
     targets: [
-        .executableTarget(name: "Quotepad", path: "Sources/Quotepad")
+        .executableTarget(name: "Quotepad", path: "Sources/Quotepad"),
+        .testTarget(name: "QuotepadTests", dependencies: ["Quotepad"], path: "Tests/QuotepadTests"),
     ]
 )
