@@ -709,10 +709,79 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             return true
         }
         guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
-        return runSlashCommand(atLineEnd: false) || continueMarkdownList()
+        return runSlashCommand(atLineEnd: false) || sendTodoLine() || continueMarkdownList()
     }
 
     // MARK: - Todos
+
+    /// Return on a `/t …` line sends it to the connected server as a todo. The line stays in the note,
+    /// struck through once the server has it; if sending fails it stays as typed, so Return retries.
+    func sendTodoLine() -> Bool {
+        let selection = textView.selectedRange()
+        guard selection.length == 0, !textView.hasMarkedText() else { return false }
+        let text = textView.string as NSString
+        var start = 0, contentsEnd = 0
+        text.getLineStart(&start, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: selection.location, length: 0))
+        let line = text.substring(with: NSRange(location: start, length: contentsEnd - start))
+        guard let title = TodoCommand.title(in: line) else { return false }
+        guard TodoService.shared.supportsTodos else {
+            NSSound.beep()
+            if TodoService.shared.serverURL == nil {
+                showToast("연결된 할 일 서버가 없어요", detail: "⌘, → 연결", style: .warning)
+            } else {
+                showToast("이 서버는 할 일 도구를 지원하지 않아요", style: .warning)
+            }
+            return true
+        }
+
+        // Carry on typing on a new line while it's sent.
+        textView.setSelectedRange(NSRange(location: contentsEnd, length: 0))
+        textView.insertNewline(nil)
+        let tabID = tabs[selectedIndex].id
+        Task { [weak self] in
+            do {
+                try await TodoService.shared.addTodo(title)
+                self?.markTodoLineSent(line, title: title, inTab: tabID)
+                self?.showToast("할 일로 보냈어요", style: .success)
+                if self?.showingTodos == true { self?.todoView.reload() }
+            } catch {
+                self?.showToast(TodoService.message(for: error), detail: "그 줄에서 Enter로 다시 보내기", style: .warning)
+            }
+        }
+        return true
+    }
+
+    /// Replaces the first line that is exactly `line` with its struck-through form.
+    func markTodoLineSent(_ line: String, title: String, inTab tabID: String) {
+        let sent = TodoCommand.sentLine(title)
+        if !showingTodos, tabs.indices.contains(selectedIndex), tabs[selectedIndex].id == tabID {
+            let text = textView.string as NSString
+            guard let range = Self.wholeLineRange(of: line, in: text),
+                  textView.shouldChangeText(in: range, replacementString: sent) else { return }
+            textView.textStorage?.replaceCharacters(in: range, with: sent)
+            textView.didChangeText()
+        } else if let index = tabs.firstIndex(where: { $0.id == tabID }) {
+            commitCurrentText()
+            let text = tabs[index].text as NSString
+            guard let range = Self.wholeLineRange(of: line, in: text) else { return }
+            tabs[index].text = text.replacingCharacters(in: range, with: sent)
+            persistState()
+            refreshTabBar()
+        }
+    }
+
+    static func wholeLineRange(of line: String, in text: NSString) -> NSRange? {
+        var searchStart = 0
+        while searchStart < text.length {
+            let range = text.range(of: line, range: NSRange(location: searchStart, length: text.length - searchStart))
+            guard range.location != NSNotFound else { return nil }
+            let startsLine = range.location == 0 || text.character(at: range.location - 1) == 0x0A
+            let endsLine = NSMaxRange(range) == text.length || text.character(at: NSMaxRange(range)) == 0x0A
+            if startsLine && endsLine { return range }
+            searchStart = NSMaxRange(range)
+        }
+        return nil
+    }
 
     var todoTabTitle: String? {
         guard TodoService.shared.supportsTodos else { return nil }
