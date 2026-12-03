@@ -92,7 +92,7 @@ final class TabItemView: NSView {
 
     var title = "" {
         didSet {
-            titleLabel.stringValue = title
+            updateTitle()
             toolTip = title
             setAccessibilityLabel(title)
         }
@@ -101,6 +101,13 @@ final class TabItemView: NSView {
     /// Being dragged: drawn solid with a shadow, lifted over the tabs it passes.
     var isLifted = false { didSet { needsDisplay = true } }
     var isClosable = true { didSet { refresh() } }
+    /// Drawn in this color instead of the neutral one (the pinned todo tab).
+    var tint: NSColor? { didSet { refresh() } }
+    /// A flat symbol before the title (the pinned todo tab's connector).
+    var symbolName: String? { didSet { updateTitle() } }
+    private static let iconSize: CGFloat = 11
+    /// Side room of a tab without a close button (the pinned tab).
+    private static let pinnedInset: CGFloat = 10
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let closeButton = IconButton(symbolName: "xmark", pointSize: 8.5, weight: .bold, cornerRadius: 4, label: "탭 닫기")
@@ -130,9 +137,12 @@ final class TabItemView: NSView {
     // Measured with a label one weight heavier than selected so the width never
     // truncates and doesn't jump when selection changes.
     var preferredWidth: CGFloat {
+        if let font = Self.measuringLabel.font, let text = attributedTitle(font: font, color: .labelColor) {
+            return min(max(ceil(text.size().width) + 4 + Self.pinnedInset * 2, Self.minWidth), Self.maxWidth)
+        }
         Self.measuringLabel.stringValue = title
         let textWidth = Self.measuringLabel.intrinsicContentSize.width
-        let width = ceil(textWidth) + 4 + Self.sideInset * 2
+        let width = ceil(textWidth) + 4 + (isClosable ? Self.sideInset : Self.pinnedInset) * 2
         return min(max(width, Self.minWidth), Self.maxWidth)
     }
 
@@ -141,10 +151,44 @@ final class TabItemView: NSView {
     private func refresh() {
         titleLabel.font = .systemFont(ofSize: 12, weight: isSelected ? .medium : .regular)
         titleLabel.textColor = isSelected ? .labelColor : .secondaryLabelColor
+        updateTitle()
         closeButton.isHidden = !closeVisible
         setAccessibilitySelected(isSelected)
         needsDisplay = true
         layoutContents()
+    }
+
+    /// White in a dark panel, the text color in a light one, so the symbol stays visible on the tinted tab.
+    private static let iconColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : .labelColor
+    }
+
+    private func updateTitle() {
+        if let font = titleLabel.font, let text = attributedTitle(font: font, color: titleLabel.textColor ?? .labelColor) {
+            titleLabel.attributedStringValue = text
+        } else {
+            titleLabel.stringValue = title
+        }
+    }
+
+    /// The symbol and the title as one centered line; nil without a symbol.
+    private func attributedTitle(font: NSFont, color: NSColor) -> NSAttributedString? {
+        guard let symbolName,
+              let image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: Self.iconSize, weight: .semibold)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [Self.iconColor]))) else { return nil }
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = NSRect(x: 0, y: (font.capHeight - image.size.height) / 2,
+                                   width: image.size.width, height: image.size.height)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byTruncatingTail
+        let text = NSMutableAttributedString(attachment: attachment)
+        text.append(NSAttributedString(string: " " + title))
+        text.addAttributes([.font: font, .foregroundColor: color, .paragraphStyle: paragraph],
+                           range: NSRange(location: 0, length: text.length))
+        return text
     }
 
     override var wantsUpdateLayer: Bool { true }
@@ -158,7 +202,8 @@ final class TabItemView: NSView {
             layer?.shadowRadius = 4
             layer?.shadowOffset = CGSize(width: 0, height: -1)
         } else {
-            layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+            let color = tint.map { $0.withAlphaComponent(alpha * 1.6) } ?? NSColor.labelColor.withAlphaComponent(alpha)
+            layer?.backgroundColor = color.cgColor
             layer?.shadowOpacity = 0
         }
     }
@@ -175,8 +220,9 @@ final class TabItemView: NSView {
             height: Self.closeSize
         )
         let compact = bounds.width < Self.compactWidth
-        let left = compact ? (closeVisible ? Self.sideInset : Self.compactInset) : Self.sideInset
-        let right = compact ? Self.compactInset : Self.sideInset
+        var left = compact ? (closeVisible ? Self.sideInset : Self.compactInset) : Self.sideInset
+        var right = compact ? Self.compactInset : Self.sideInset
+        if !isClosable { (left, right) = (Self.pinnedInset, Self.pinnedInset) }
         // NSTextField labels pad their text by 2pt per side; widen the frame to compensate.
         let labelHeight = titleLabel.intrinsicContentSize.height
         titleLabel.frame = NSRect(
@@ -230,7 +276,11 @@ final class TabBarView: NSView {
     var onAdd: (() -> Void)?
     /// A tab was dragged from one position to another.
     var onMove: ((Int, Int) -> Void)?
+    /// The pinned tab (the connected server's todos) was clicked.
+    var onSelectPinned: (() -> Void)?
 
+    /// Shown before the note tabs when set; it can't be closed or moved.
+    private var pinnedItem: TabItemView?
     private let addButton = IconButton(symbolName: "plus", pointSize: 11, weight: .semibold, cornerRadius: 6, label: "새 탭")
     private let scrollView = TabScrollView()
     private let strip = NSView()
@@ -274,6 +324,29 @@ final class TabBarView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Shows, updates or removes (nil title) the pinned tab. `selected` also deselects the note tabs.
+    func setPinned(title: String?, selected: Bool) {
+        guard let title else {
+            pinnedItem?.removeFromSuperview()
+            pinnedItem = nil
+            relayout()
+            return
+        }
+        let item = pinnedItem ?? {
+            let item = TabItemView()
+            item.isClosable = false
+            item.tint = .controlAccentColor
+            item.symbolName = "powerplug.fill"
+            item.onSelect = { [weak self] in self?.onSelectPinned?() }
+            addSubview(item)
+            pinnedItem = item
+            return item
+        }()
+        item.title = title
+        item.isSelected = selected
+        relayout()
+    }
+
     func update(titles: [String], selectedIndex: Int) {
         guard drag?.active != true else { return } // the order on screen is mid-change; the drop updates it
         let changed = selectedIndex != self.selectedIndex || titles.count != items.count
@@ -307,7 +380,13 @@ final class TabBarView: NSView {
 
     private func relayout() {
         let y = (bounds.height - Self.tabHeight) / 2
-        let budget = max(0, bounds.width - Self.addSize - Self.spacing)
+        var leading: CGFloat = 0
+        if let pinnedItem {
+            let width = min(pinnedItem.preferredWidth, Self.scrollingWidth)
+            pinnedItem.frame = NSRect(x: 0, y: y, width: width, height: Self.tabHeight)
+            leading = width + Self.spacing
+        }
+        let budget = max(0, bounds.width - leading - Self.addSize - Self.spacing)
         let gaps = Self.spacing * CGFloat(max(0, items.count - 1))
         let preferred = items.map(\.preferredWidth)
         let widths = zip(Self.fit(preferred, into: budget - gaps), preferred).map { fitted, own in
@@ -322,7 +401,7 @@ final class TabBarView: NSView {
         }
         strip.frame = NSRect(x: 0, y: 0, width: contentWidth, height: Self.tabHeight)
         let visibleWidth = min(contentWidth, budget)
-        scrollView.frame = NSRect(x: 0, y: y, width: visibleWidth, height: Self.tabHeight)
+        scrollView.frame = NSRect(x: leading, y: y, width: visibleWidth, height: Self.tabHeight)
         // Keeps the scroll position inside the strip after tabs close or the bar widens.
         let clip = scrollView.contentView
         let maxX = max(0, contentWidth - visibleWidth)
@@ -330,7 +409,7 @@ final class TabBarView: NSView {
             clip.scroll(to: NSPoint(x: maxX, y: 0))
             scrollView.reflectScrolledClipView(clip)
         }
-        addButton.frame = NSRect(x: visibleWidth + Self.spacing, y: (bounds.height - Self.addSize) / 2,
+        addButton.frame = NSRect(x: leading + visibleWidth + Self.spacing, y: (bounds.height - Self.addSize) / 2,
                                  width: Self.addSize, height: Self.addSize)
         updateFades()
     }
