@@ -261,3 +261,22 @@ final class TodoService {
                                         userInfo: [Self.justConnectedKey: justConnected])
     }
 }
+
+/// `/t buy milk` (or `/ㅅ`, typed with a Korean keyboard) on a note line sends "buy milk" as a todo.
+enum TodoCommand {
+    static let triggers = ["/t", "/ㅅ"]
+
+    static func title(in line: String) -> String? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        for trigger in triggers where trimmed.lowercased().hasPrefix(trigger + " ") {
+            let title = trimmed.dropFirst(trigger.count).trimmingCharacters(in: .whitespaces)
+            return title.isEmpty ? nil : title
+        }
+        return nil
+    }
+
+    /// What a sent line becomes: struck through, with a check.
+    static func sentLine(_ title: String) -> String {
+        "~~\(title)~~ ✓"
+    }
+}
