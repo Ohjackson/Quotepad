@@ -42,8 +42,14 @@ cat > "$APP/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-codesign --force --sign - "$APP"
-echo "Built $APP"
+# A real signing identity keeps the app's identity the same across builds, so the Keychain's
+# "Always Allow" (for a todo server's sign-in) sticks. Set QUOTEPAD_SIGN_IDENTITY to choose one;
+# otherwise the first Apple Development certificate is used, or an ad-hoc signature without one
+# (which macOS treats as a new app on every build).
+IDENTITY="${QUOTEPAD_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk '/"Apple Development/ { print $2; exit }')}"
+codesign --force --sign "${IDENTITY:--}" "$APP"
+echo "Built $APP${IDENTITY:+ (signed with a development certificate)}"
 
 if [[ "${1:-}" == "--install" ]]; then
     DEST="/Applications/Quotepad.app"
