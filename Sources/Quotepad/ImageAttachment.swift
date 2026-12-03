@@ -13,6 +13,7 @@ let imagesDir: URL = {
     return dir
 }()
 
+@MainActor
 protocol ImageBlockHost: AnyObject {
     /// One click: select the picture (a ring around it, not a text highlight).
     func imageBlockClicked(_ attachment: ImageAttachment)
