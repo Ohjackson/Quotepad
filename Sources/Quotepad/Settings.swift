@@ -128,6 +128,11 @@ final class Settings {
         static let openPosition = "openPosition"
         static let showMenuBarIcon = "showMenuBarIcon"
         static let lastFrame = "lastFrame"
+        // The connected MCP server. Not reset with the look-and-feel settings: disconnect it instead.
+        static let mcpServerURL = "mcpServerURL"
+        static let mcpServerTitle = "mcpServerTitle"
+        static let mcpServerName = "mcpServerName"
+        static let mcpSupportsTodos = "mcpSupportsTodos"
         static let resettable = [theme, tint, opacity, fontSize, editorFont, listNumbering, codeShortcuts, snippetShortcuts, commandShortcuts, spellCheck, hideOnFocusLoss, openPosition, showMenuBarIcon]
     }
 
@@ -231,6 +236,28 @@ final class Settings {
     var lastFrame: NSRect? {
         get { defaults.string(forKey: Key.lastFrame).map(NSRectFromString) }
         set { defaults.set(newValue.map(NSStringFromRect), forKey: Key.lastFrame) }
+    }
+
+    /// Its sign-in tokens live in the Keychain under this URL.
+    var mcpServerURL: String? {
+        get { defaults.string(forKey: Key.mcpServerURL) }
+        set { defaults.set(newValue, forKey: Key.mcpServerURL) }
+    }
+
+    var mcpServerTitle: String? {
+        get { defaults.string(forKey: Key.mcpServerTitle) }
+        set { defaults.set(newValue, forKey: Key.mcpServerTitle) }
+    }
+
+    var mcpServerName: String? {
+        get { defaults.string(forKey: Key.mcpServerName) }
+        set { defaults.set(newValue, forKey: Key.mcpServerName) }
+    }
+
+    /// The server offers the todo convention's tools (remembered so the tab shows while offline).
+    var mcpSupportsTodos: Bool {
+        get { defaults.bool(forKey: Key.mcpSupportsTodos) }
+        set { defaults.set(newValue, forKey: Key.mcpSupportsTodos) }
     }
 
     func resetToDefaults() {

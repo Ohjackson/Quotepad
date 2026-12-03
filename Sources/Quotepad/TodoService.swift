@@ -1,0 +1,263 @@
+import Cocoa
+
+/// One open todo, as a server that follows the todo convention lists it.
+struct RemoteTodo: Equatable {
+    let id: String
+    let title: String
+    let parentID: String?
+}
+
+enum CompletionOutcome {
+    case completed
+    /// The list on the server moved on (already done elsewhere, changed, gone): reload it.
+    case stale(String)
+    case failed(String)
+}
+
+/// A todo typed in Quotepad, with the steps typed under it.
+struct NewTodo: Codable, Equatable {
+    var title: String
+    var children: [String] = []
+    /// Typed under this existing todo. `add_todo` can't attach to an existing todo, so it's added on its own.
+    var parentID: String?
+
+    init(title: String, children: [String] = [], parentID: String? = nil) {
+        self.title = title
+        self.children = children
+        self.parentID = parentID
+    }
+
+    private enum CodingKeys: String, CodingKey { case title, children, parentID }
+
+    init(from decoder: Decoder) throws {
+        // Drafts saved before steps existed hold plain titles.
+        if let title = try? decoder.singleValueContainer().decode(String.self) {
+            self.init(title: title)
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(title: try container.decode(String.self, forKey: .title),
+                  children: try container.decodeIfPresent([String].self, forKey: .children) ?? [],
+                  parentID: try container.decodeIfPresent(String.self, forKey: .parentID))
+    }
+}
+
+/// The connected MCP server. A server that offers the three tools of the todo convention
+/// (`list_todos`, `add_todo`, `complete_todo`) gets the todo tab and the `/t` command.
+@MainActor
+final class TodoService {
+    static let shared = TodoService()
+    static let didChange = Notification.Name("Quotepad.todoServiceDidChange")
+    /// userInfo key: true when a browser sign-in just finished.
+    static let justConnectedKey = "justConnected"
+    static let conventionTools: Set<String> = ["list_todos", "add_todo", "complete_todo"]
+
+    enum State: Equatable {
+        case disconnected
+        case connecting
+        case connected
+        /// Signed out by the server (token revoked or expired): the user has to sign in again.
+        case needsSignIn
+        /// Couldn't reach or read the server; retried on the next use.
+        case unavailable(String)
+    }
+
+    private(set) var state: State = .disconnected
+    private var client: MCPClient?
+    private var connectTask: Task<Void, Never>?
+    private var prepareTask: Task<Void, Error>?
+
+    var serverURL: String? { Settings.shared.mcpServerURL }
+    var serverTitle: String? { Settings.shared.mcpServerTitle }
+    /// What the todo tab is called: the server's short name.
+    var serverName: String? { Settings.shared.mcpServerName ?? serverTitle }
+    /// Remembered from the last successful connection, so the tab stays put while offline.
+    var supportsTodos: Bool { serverURL != nil && Settings.shared.mcpSupportsTodos }
+
+    /// Connects to the saved server in the background at launch.
+    func start() {
+        guard let server = serverURL else { return }
+        guard CredentialStore.load(server) != nil else { update(.needsSignIn); return }
+        Task { try? await ensureReady() }
+    }
+
+    /// Browser sign-in to a new server, replacing the current one.
+    func connect(to input: String) {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let host = url.host, !host.isEmpty,
+              url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)) else {
+            update(.unavailable(MCPError.invalidURL.localizedDescription))
+            return
+        }
+        connectTask?.cancel()
+        update(.connecting)
+        connectTask = Task {
+            do {
+                let credentials = try await OAuth.connect(endpoint: url)
+                try Task.checkCancellation()
+                if let old = serverURL, old != trimmed { CredentialStore.delete(old) }
+                CredentialStore.save(credentials, for: trimmed)
+                Settings.shared.mcpServerURL = trimmed
+                client = nil
+                try await ensureReady()
+                update(.connected, justConnected: true)
+            } catch {
+                // Cancelled: a newer connect or a disconnect took over and set the state.
+                if !Task.isCancelled { update(.unavailable(error.localizedDescription)) }
+            }
+        }
+    }
+
+    func disconnect() {
+        connectTask?.cancel()
+        if let server = serverURL { CredentialStore.delete(server) }
+        Settings.shared.mcpServerURL = nil
+        Settings.shared.mcpServerTitle = nil
+        Settings.shared.mcpServerName = nil
+        Settings.shared.mcpSupportsTodos = false
+        client = nil
+        update(.disconnected)
+    }
+
+    // MARK: - Todo convention
+
+    func listTodos() async throws -> [RemoteTodo] {
+        let result = try await call("list_todos", ["includeBacklog": false])
+        if result.isError { throw MCPError.rpc(result.text) }
+        guard let items = result.structured["todos"] as? [[String: Any]] else {
+            throw MCPError.rpc("서버가 할 일 목록 형식(todos)을 보내지 않았어요")
+        }
+        return items.compactMap { item in
+            guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
+            return RemoteTodo(id: id, title: title, parentID: item["parentId"] as? String)
+        }
+    }
+
+    func addTodo(_ title: String) async throws {
+        try await add([["title": title]])
+    }
+
+    /// Sends new todos, their steps as `children`, in batches the convention allows; stops at the first failure.
+    /// Returns how many of `items` went out whole, and the error if any.
+    func addTodos(_ items: [NewTodo]) async -> (sent: Int, error: Error?) {
+        var sent = 0
+        var batch: [[String: Any]] = []
+        var batchItems = 0
+        for item in items {
+            let pieces = Self.payload(for: item)
+            if !batch.isEmpty && batch.count + pieces.count > Self.addBatchSize {
+                do { try await add(batch) } catch { return (sent, error) }
+                sent += batchItems
+                batch = []
+                batchItems = 0
+            }
+            batch += pieces
+            batchItems += 1
+        }
+        if !batch.isEmpty {
+            do { try await add(batch) } catch { return (sent, error) }
+            sent += batchItems
+        }
+        return (sent, nil)
+    }
+
+    private static let addBatchSize = 10
+    private static let maxChildren = 10
+
+    /// One `add_todo` item with its steps; steps past the limit go in as todos of their own.
+    static func payload(for item: NewTodo) -> [[String: Any]] {
+        var first: [String: Any] = ["title": item.title]
+        let children = item.children.prefix(maxChildren).map { ["title": $0] }
+        if !children.isEmpty { first["children"] = Array(children) }
+        return [first] + item.children.dropFirst(maxChildren).map { ["title": $0] }
+    }
+
+    private func add(_ items: [[String: Any]]) async throws {
+        let result = try await call("add_todo", ["items": items])
+        if result.isError { throw MCPError.rpc(result.text.isEmpty ? "할 일을 추가하지 못했어요" : result.text) }
+    }
+
+    func completeTodo(id: String) async -> CompletionOutcome {
+        do {
+            let result = try await call("complete_todo", ["itemId": id])
+            switch (result.isError, result.structured["status"] as? String) {
+            case (_, "already_done"): return .stale("이미 완료된 할 일이에요")
+            case (false, _): return .completed
+            case (true, "not_found"), (true, "conflict"): return .stale("다른 기기에서 바뀌어서 목록을 새로 불러왔어요")
+            default: return .failed(result.text.isEmpty ? "완료하지 못했어요" : result.text)
+            }
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    /// A short, readable reason for a failed call.
+    static func message(for error: Error) -> String {
+        if let urlError = error as? URLError,
+           [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .timedOut].contains(urlError.code) {
+            return "서버에 연결할 수 없어요 (오프라인?)"
+        }
+        return error.localizedDescription
+    }
+
+    // MARK: - Plumbing
+
+    private func call(_ tool: String, _ arguments: [String: Any]) async throws -> MCPToolResult {
+        try await ensureReady()
+        guard let client else { throw MCPError.badResponse }
+        do {
+            return try await client.callTool(tool, arguments)
+        } catch {
+            handle(error)
+            throw error
+        }
+    }
+
+    /// Creates the client and runs the MCP handshake once; concurrent callers share it.
+    private func ensureReady() async throws {
+        if client != nil { return }
+        if let prepareTask { return try await prepareTask.value }
+        guard let server = serverURL, let url = URL(string: server) else { throw MCPError.unauthorized }
+        guard let credentials = CredentialStore.load(server) else {
+            update(.needsSignIn)
+            throw MCPError.unauthorized
+        }
+        let task = Task { @MainActor in
+            let client = MCPClient(endpoint: url, credentials: credentials)
+            client.onCredentialsChange = { CredentialStore.save($0, for: server) }
+            try await client.initialize()
+            Settings.shared.mcpServerTitle = client.serverTitle ?? url.host
+            Settings.shared.mcpServerName = client.serverName ?? client.serverTitle ?? url.host
+            Settings.shared.mcpSupportsTodos = Self.conventionTools.isSubset(of: client.toolNames)
+            self.client = client
+        }
+        prepareTask = task
+        defer { prepareTask = nil }
+        do {
+            try await task.value
+            if state != .connected { update(.connected) }
+        } catch {
+            handle(error)
+            throw error
+        }
+    }
+
+    private func handle(_ error: Error) {
+        switch error {
+        case MCPError.unauthorized:
+            client = nil
+            update(.needsSignIn)
+        case is URLError, MCPError.http, MCPError.badResponse:
+            client = nil // reconnect (and re-handshake) on the next call
+            update(.unavailable(error.localizedDescription))
+        default:
+            break // a tool's own error: the connection is fine
+        }
+    }
+
+    private func update(_ state: State, justConnected: Bool = false) {
+        self.state = state
+        NotificationCenter.default.post(name: Self.didChange, object: self,
+                                        userInfo: [Self.justConnectedKey: justConnected])
+    }
+}

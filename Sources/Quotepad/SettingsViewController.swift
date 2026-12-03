@@ -66,6 +66,9 @@ final class SettingsViewController: NSViewController {
     private let positionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let loginCheckbox = NSButton(checkboxWithTitle: "로그인 시 자동 실행", target: nil, action: nil)
     private let menuBarIconCheckbox = NSButton(checkboxWithTitle: "메뉴 막대 아이콘 보기", target: nil, action: nil)
+    private let serverField = NSTextField(string: "")
+    private lazy var connectButton = smallButton("연결", #selector(connectOrDisconnect))
+    private let connectionStatus = NSTextField(wrappingLabelWithString: "")
 
     override func loadView() {
         wireControls()
@@ -99,6 +102,9 @@ final class SettingsViewController: NSViewController {
         row("코드 블록", codeShortcutsField)
         row("복사 박스", snippetShortcutsField)
         row("실행 박스", commandShortcutsField)
+        header("연결 (MCP 서버)")
+        row("서버 주소", hStack([serverField, connectButton], spacing: 6))
+        row(connectionStatus)
         header("동작")
         row("열릴 위치", positionPopup)
         row(hideCheckbox)
@@ -206,6 +212,62 @@ final class SettingsViewController: NSViewController {
         menuBarIconCheckbox.target = self
         menuBarIconCheckbox.action = #selector(menuBarIconChanged)
         menuBarIconCheckbox.toolTip = "끄면 ⌘' 또는 앱을 다시 열어 메모를 띄울 수 있어요"
+
+        serverField.placeholderString = "https://example.com/mcp"
+        serverField.controlSize = .small
+        serverField.font = .systemFont(ofSize: 12)
+        serverField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        connectionStatus.font = .systemFont(ofSize: 11)
+        connectionStatus.textColor = .secondaryLabelColor
+        connectionStatus.preferredMaxLayoutWidth = 250
+        NotificationCenter.default.addObserver(self, selector: #selector(connectionChanged),
+                                               name: TodoService.didChange, object: nil)
+        reloadConnection()
+    }
+
+    @objc private func connectionChanged() {
+        reloadConnection()
+    }
+
+    private func reloadConnection() {
+        let service = TodoService.shared
+        let connected = service.serverURL != nil
+        if let url = service.serverURL { serverField.stringValue = url }
+        serverField.isEditable = !connected && service.state != .connecting
+        connectButton.title = connected ? "연결 해제" : (service.state == .connecting ? "취소" : "연결")
+        let name = service.serverTitle ?? "서버"
+        let status: String
+        switch service.state {
+        case .connecting:
+            status = "브라우저에서 로그인을 마쳐 주세요…"
+        case .needsSignIn:
+            status = "다시 로그인해야 해요. 연결 해제 후 다시 연결해 주세요."
+        case .unavailable(let message):
+            status = connected ? "\(name): \(message)" : message
+        case .connected, .disconnected:
+            if !connected {
+                status = "원격 MCP 서버를 연결하면 할 일 탭과 /t 를 쓸 수 있어요."
+            } else if service.supportsTodos {
+                status = "\(name)에 연결됨 · 할 일 탭과 /t 사용 가능"
+            } else {
+                status = "\(name)에 연결됨 · 할 일 도구(list_todos, add_todo, complete_todo)가 없는 서버예요"
+            }
+        }
+        connectionStatus.stringValue = status
+        if isViewLoaded, let stack = view as? NSStackView { // the status can wrap to more lines
+            stack.layoutSubtreeIfNeeded()
+            preferredContentSize = stack.fittingSize
+        }
+    }
+
+    @objc private func connectOrDisconnect() {
+        let service = TodoService.shared
+        if service.serverURL != nil || service.state == .connecting {
+            service.disconnect()
+        } else {
+            service.connect(to: serverField.stringValue)
+        }
+        reloadConnection()
     }
 
     private func reloadControls() {
@@ -228,6 +290,7 @@ final class SettingsViewController: NSViewController {
         loginCheckbox.state = LoginItem.isEnabled ? .on : .off
         loginCheckbox.toolTip = LoginItem.isAvailable ? nil : ".app으로 설치한 경우에만 사용할 수 있어요"
         menuBarIconCheckbox.state = settings.showMenuBarIcon ? .on : .off
+        reloadConnection()
     }
 
     // MARK: - Actions
