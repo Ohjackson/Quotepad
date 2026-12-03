@@ -56,6 +56,7 @@ final class TintView: NSView {
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
 }
 
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate,
     NSMenuItemValidation, NSPopoverDelegate, CodeBlockHost, ImageBlockHost {
     static let cornerRadius: CGFloat = 14
@@ -107,7 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         setupPanel()
         applySettings()
         NotificationCenter.default.addObserver(forName: Settings.didChange, object: nil, queue: .main) { [weak self] _ in
-            self?.applySettings()
+            MainActor.assumeIsolated { self?.applySettings() }
         }
         registerGlobalHotKey()
         installTerminationHooks()
@@ -180,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             NSWorkspace.sessionDidResignActiveNotification,
         ] {
             workspaceCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                self?.flushNow()
+                MainActor.assumeIsolated { self?.flushNow() }
             }
         }
 

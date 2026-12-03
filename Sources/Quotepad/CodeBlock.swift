@@ -17,6 +17,7 @@ import UniformTypeIdentifiers
 //
 // Both scroll horizontally instead of wrapping.
 
+@MainActor
 protocol CodeBlockHost: AnyObject {
     func codeBlockDidChange(_ attachment: CodeBlockAttachment)
     /// The box's line count changed, so its height did too.
