@@ -1,0 +1,539 @@
+import Cocoa
+
+/// What the todo tab holds that the server doesn't know yet: todos checked off and new lines.
+/// Nothing goes out until ⌘↩, so a stray click is just a mark to take back.
+struct TodoDraft: Codable, Equatable {
+    var done: [String] = []
+    var added: [NewTodo] = []
+
+    var isEmpty: Bool { done.isEmpty && added.isEmpty }
+    /// New todos and their steps, each counted.
+    var addedCount: Int { added.reduce(0) { $0 + 1 + $1.children.count } }
+}
+
+/// The todo tab's text: one `- [ ] title` line per todo, children indented under their parent,
+/// then the new lines, then an empty item to type into.
+enum TodoSheet {
+    struct Line: Equatable {
+        let text: String
+        /// The server's todo this line shows; nil for a line typed here.
+        let id: String?
+    }
+
+    static let emptyItem = "- [ ] "
+
+    static func lines(for todos: [RemoteTodo], draft: TodoDraft) -> [Line] {
+        let ids = Set(todos.map(\.id))
+        let done = Set(draft.done)
+        var children: [String: [RemoteTodo]] = [:]
+        var roots: [RemoteTodo] = []
+        for todo in todos {
+            if let parent = todo.parentID, parent != todo.id, ids.contains(parent) {
+                children[parent, default: []].append(todo)
+            } else {
+                roots.append(todo)
+            }
+        }
+        var lines: [Line] = []
+        func addNew(_ new: NewTodo, depth: Int) {
+            lines.append(Line(text: indent(depth) + emptyItem + oneLine(new.title), id: nil))
+            lines += new.children.map { Line(text: indent(depth + 1) + emptyItem + oneLine($0), id: nil) }
+        }
+        var visited = Set<String>()
+        func visit(_ todo: RemoteTodo, depth: Int) {
+            guard visited.insert(todo.id).inserted else { return }
+            let box = done.contains(todo.id) ? "- [x] " : emptyItem
+            lines.append(Line(text: indent(depth) + box + oneLine(todo.title), id: todo.id))
+            for child in children[todo.id] ?? [] { visit(child, depth: depth + 1) }
+            for new in draft.added where new.parentID == todo.id { addNew(new, depth: depth + 1) }
+        }
+        for todo in roots { visit(todo, depth: 0) }
+        for todo in todos { visit(todo, depth: 0) } // parents that loop back to their children
+        for new in draft.added where new.parentID.map({ !visited.contains($0) }) ?? true { addNew(new, depth: 0) }
+        lines.append(Line(text: emptyItem, id: nil))
+        return lines
+    }
+
+    /// Checked lines of server todos are to be completed; filled, unchecked lines typed here are to be added,
+    /// the ones indented under a new line as its steps.
+    static func draft(from lines: [Line]) -> TodoDraft {
+        enum Owner { case server(String), new(Int) }
+        var draft = TodoDraft()
+        var ancestors: [(depth: Int, owner: Owner)] = []
+        for line in lines {
+            let item = parse(line.text)
+            let depth = indentDepth(line.text)
+            while let last = ancestors.last, last.depth >= depth { ancestors.removeLast() }
+            if let id = line.id {
+                if item.checked && !draft.done.contains(id) { draft.done.append(id) }
+                ancestors.append((depth, .server(id)))
+                continue
+            }
+            guard !item.checked, !item.title.isEmpty else { continue }
+            switch ancestors.last?.owner {
+            case .new(let index)?:
+                draft.added[index].children.append(item.title) // steps go one level deep
+            case .server(let id)?:
+                draft.added.append(NewTodo(title: item.title, parentID: id))
+            case nil:
+                draft.added.append(NewTodo(title: item.title))
+            }
+            if case .new(let index)? = ancestors.last?.owner {
+                ancestors.append((depth, .new(index)))
+            } else {
+                ancestors.append((depth, .new(draft.added.count - 1)))
+            }
+        }
+        return draft
+    }
+
+    static func parse(_ line: String) -> (checked: Bool, title: String) {
+        let text = line as NSString
+        guard let match = item.firstMatch(in: line, range: NSRange(location: 0, length: text.length)) else {
+            return (false, line.trimmingCharacters(in: .whitespaces))
+        }
+        let box = match.range(at: 1)
+        let checked = box.location != NSNotFound && text.substring(with: box).lowercased() == "x"
+        return (checked, text.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespaces))
+    }
+
+    /// Nesting level from the leading tabs (or each 4 spaces).
+    static func indentDepth(_ line: String) -> Int {
+        var tabs = 0, spaces = 0
+        for character in line {
+            if character == "\t" { tabs += 1 } else if character == " " { spaces += 1 } else { break }
+        }
+        return tabs + spaces / 4
+    }
+
+    /// The "[ ]" of the task item on the line holding `index`.
+    static func box(inLineAt index: Int, of text: NSString) -> NSRange? {
+        let line = text.lineRange(for: NSRange(location: min(index, text.length), length: 0))
+        return boxPattern.firstMatch(in: text as String, range: line)?.range(at: 1)
+    }
+
+    private static let item = try! NSRegularExpression(pattern: #"^[ \t]*(?:[-*+][ \t]+)?(?:\[([ xX])\](?:[ \t]+|$))?(.*)$"#)
+    private static let boxPattern = try! NSRegularExpression(pattern: #"^[ \t]*[-*+][ \t]+(\[[ xX]\])"#, options: .anchorsMatchLines)
+
+    private static func indent(_ depth: Int) -> String {
+        String(repeating: "\t", count: depth)
+    }
+
+    private static func oneLine(_ title: String) -> String {
+        title.components(separatedBy: .newlines).joined(separator: " ")
+    }
+}
+
+/// Clicking a box checks or unchecks it, as an edit that ⌘Z takes back.
+final class TodoTextView: NSTextView {
+    override func mouseDown(with event: NSEvent) {
+        let text = string as NSString
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        guard isEditable, event.clickCount == 1, let box = TodoSheet.box(inLineAt: index, of: text),
+              index >= text.lineRange(for: NSRange(location: box.location, length: 0)).location,
+              index <= NSMaxRange(box) else {
+            super.mouseDown(with: event)
+            return
+        }
+        window?.makeFirstResponder(self)
+        let mark = NSRange(location: box.location + 1, length: 1)
+        let replacement = text.substring(with: mark) == " " ? "x" : " "
+        guard shouldChangeText(in: mark, replacementString: replacement) else { return }
+        textStorage?.replaceCharacters(in: mark, with: replacement) // keeps the line's todo id
+        didChangeText()
+        undoManager?.setActionName(replacement == "x" ? "체크" : "체크 해제")
+    }
+}
+
+/// The pinned todo tab: the connected server's open todos as a checklist, edited like a note.
+/// Checking a box or typing a new line only marks it; ⌘↩ sends the marks, and they survive a restart until then.
+@MainActor
+final class TodoEditorView: NSView, NSTextViewDelegate {
+    /// On a line's text: the id of the server todo the line shows.
+    static let idKey = NSAttributedString.Key("QuotepadTodoID")
+    private static let draftKey = "todoDraft"
+
+    let textView = TodoTextView(usingTextLayoutManager: true)
+    var baseAttributes: () -> [NSAttributedString.Key: Any] = { [:] }
+    /// The count or pending marks changed (the tab title shows them).
+    var onChange: (() -> Void)?
+    var onToast: ((_ title: String, _ detail: String?, _ style: ToastView.Style) -> Void)?
+
+    private let scrollView = NSScrollView()
+    private let footer = NSTextField(labelWithString: "")
+    private let layoutDelegate = MarkdownLayoutDelegate()
+    private let undo = UndoManager()
+
+    private var server: String?
+    /// The last list from the server; nil until one arrives.
+    private var todos: [RemoteTodo]?
+    private(set) var draft = TodoDraft()
+    private var editedTitles = 0
+    private var loading = false
+    private var loadError: String?
+    private var sending = false
+    private var reloadGeneration = 0
+    /// A list arrived mid-composition; shown once the composition ends.
+    private var pendingRender = false
+
+    /// Top-level todos only, so a todo with steps counts once.
+    var openCount: Int {
+        guard let todos else { return 0 }
+        let ids = Set(todos.map(\.id))
+        return todos.filter { $0.parentID.map { !ids.contains($0) } ?? true }.count
+    }
+
+    var hasPending: Bool { !draft.isEmpty }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        addSubview(scrollView)
+
+        textView.minSize = .zero
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
+        textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
+        textView.delegate = self
+        textView.textColor = .labelColor
+        textView.drawsBackground = false
+        textView.isRichText = false
+        textView.allowsUndo = true
+        textView.isAutomaticDashSubstitutionEnabled = false
+        textView.textContainerInset = NSSize(width: 5, height: 10)
+        textView.textLayoutManager?.delegate = layoutDelegate
+        scrollView.documentView = textView
+
+        footer.font = .systemFont(ofSize: 11)
+        footer.textColor = .secondaryLabelColor
+        footer.lineBreakMode = .byTruncatingTail
+        addSubview(footer)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let footerHeight: CGFloat = 22
+        footer.frame = NSRect(x: 10, y: 4, width: max(0, bounds.width - 20), height: 16)
+        scrollView.frame = NSRect(x: 0, y: footerHeight, width: bounds.width, height: max(0, bounds.height - footerHeight))
+    }
+
+    func applyFont() {
+        textView.font = baseAttributes()[.font] as? NSFont
+        restyle()
+    }
+
+    // MARK: - Loading
+
+    func reload() {
+        guard TodoService.shared.supportsTodos, !sending else { return }
+        if server != TodoService.shared.serverURL {
+            server = TodoService.shared.serverURL
+            todos = nil
+            draft = loadDraft()
+            render()
+        }
+        reloadGeneration += 1
+        let generation = reloadGeneration
+        loading = true
+        updateFooter()
+        Task { [weak self] in
+            do {
+                let todos = try await TodoService.shared.listTodos()
+                guard let self, generation == self.reloadGeneration else { return }
+                self.loading = false
+                self.loadError = nil
+                self.todos = todos
+                self.render()
+            } catch {
+                guard let self, generation == self.reloadGeneration else { return }
+                self.loading = false
+                self.loadError = TodoService.message(for: error)
+                self.updateFooter()
+            }
+        }
+    }
+
+    /// Rebuilds the text from the list and the draft, keeping the caret on the line it was on.
+    private func render() {
+        if textView.hasMarkedText() { pendingRender = true; return }
+        pendingRender = false
+        guard let storage = textView.textStorage else { return }
+        if let todos {
+            let ids = Set(todos.map(\.id))
+            draft.done = draft.done.filter(ids.contains) // done elsewhere meanwhile
+            saveDraft()
+        }
+        let text = storage.string as NSString
+        let caret = min(textView.selectedRange().location, text.length)
+        let caretLine = text.lineRange(for: NSRange(location: caret, length: 0))
+        let caretText = text.substring(with: caretLine).trimmingCharacters(in: .newlines)
+        let column = caret - caretLine.location
+
+        let lines = TodoSheet.lines(for: todos ?? [], draft: draft)
+        let result = NSMutableAttributedString()
+        for (index, line) in lines.enumerated() {
+            let piece = NSMutableAttributedString(string: line.text)
+            if let id = line.id { piece.addAttribute(Self.idKey, value: id, range: NSRange(location: 0, length: piece.length)) }
+            result.append(piece)
+            if index < lines.count - 1 { result.append(NSAttributedString(string: "\n")) }
+        }
+        storage.setAttributedString(result)
+        undo.removeAllActions()
+        editedTitles = 0
+
+        let newText = storage.string as NSString
+        var location = newText.length
+        if text.length > 0, let match = lines.lastIndex(where: { $0.text == caretText }) {
+            let start = lines[..<match].reduce(0) { $0 + ($1.text as NSString).length + 1 }
+            location = start + min(column, (caretText as NSString).length)
+        }
+        textView.setSelectedRange(NSRange(location: location, length: 0))
+        restyle()
+        updateFooter()
+        onChange?()
+    }
+
+    // MARK: - Sending
+
+    /// ⌘↩: completes the checked todos and adds the new lines. What fails stays marked for the next try.
+    func send() {
+        guard !sending, !textView.hasMarkedText() else { return }
+        let outgoing = draft
+        guard !outgoing.isEmpty else {
+            onToast?("보낼 것이 없어요", "체크하거나 새 줄을 쓰고 ⌘↩", .info)
+            return
+        }
+        sending = true
+        textView.isEditable = false
+        updateFooter()
+        Task { [weak self] in
+            var gone: Set<String> = []
+            var failed: [String] = []
+            var completed = 0
+            var problem: String?
+            for id in outgoing.done {
+                switch await TodoService.shared.completeTodo(id: id) {
+                case .completed:
+                    completed += 1
+                    gone.insert(id)
+                case .stale:
+                    gone.insert(id)
+                case .failed(let message):
+                    failed.append(id)
+                    problem = problem ?? message
+                }
+            }
+            let (sentItems, error) = await TodoService.shared.addTodos(outgoing.added)
+            let added = outgoing.added.prefix(sentItems).reduce(0) { $0 + 1 + $1.children.count }
+            if let error { problem = problem ?? TodoService.message(for: error) }
+
+            guard let self else { return }
+            self.sending = false
+            self.textView.isEditable = true
+            self.draft = TodoDraft(done: failed, added: Array(outgoing.added.dropFirst(sentItems)))
+            self.saveDraft()
+            // Off the screen right away, so a failed reload can't leave them to be sent twice.
+            if let todos = self.todos { self.todos = Self.removing(gone, from: todos) }
+            self.render()
+
+            var parts: [String] = []
+            if completed > 0 { parts.append("완료 \(completed)") }
+            if added > 0 { parts.append("추가 \(added)") }
+            if let problem {
+                self.onToast?(problem, (parts.isEmpty ? "" : parts.joined(separator: " · ") + " 보냄 · ") + "남은 건 다시 ⌘↩", .warning)
+            } else {
+                if parts.isEmpty {
+                    self.onToast?("목록을 새로 불러왔어요", "다른 기기에서 바뀌었어요", .info)
+                } else {
+                    self.onToast?("보냈어요", parts.joined(separator: " · "), .success)
+                }
+            }
+            self.reload()
+        }
+    }
+
+    /// The todos left once `ids` and everything under them are done.
+    static func removing(_ ids: Set<String>, from todos: [RemoteTodo]) -> [RemoteTodo] {
+        var removed = ids
+        var changed = true
+        while changed {
+            changed = false
+            for todo in todos where !removed.contains(todo.id) {
+                if let parent = todo.parentID, removed.contains(parent) {
+                    removed.insert(todo.id)
+                    changed = true
+                }
+            }
+        }
+        return todos.filter { !removed.contains($0.id) }
+    }
+
+    // MARK: - Editing
+
+    func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
+    func textDidChange(_ notification: Notification) {
+        guard !textView.hasMarkedText() else { return }
+        if pendingRender { render(); return }
+        let lines = currentLines()
+        var parsed = TodoSheet.draft(from: lines)
+        if todos == nil { parsed.done = draft.done } // marks on a list not shown yet
+        draft = parsed
+        saveDraft()
+        let titles = Dictionary((todos ?? []).map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        editedTitles = lines.filter { line in
+            line.id.map { titles[$0] != nil && TodoSheet.parse(line.text).title != titles[$0] } ?? false
+        }.count
+        restyle()
+        updateFooter()
+        onChange?()
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        updateTypingAttributes()
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            let range = textView.selectedRange()
+            switch Markdown.continuation(in: textView.string as NSString, caret: range.location) {
+            case .next(let marker): textView.insertText("\n" + marker, replacementRange: range)
+            case .end, .outdent: break // an empty item stays: it's where the next todo goes
+            case nil: textView.insertText("\n" + TodoSheet.emptyItem, replacementRange: range)
+            }
+            return true
+        case #selector(NSResponder.insertTab(_:)):
+            indentLine(outdent: false)
+            return true
+        case #selector(NSResponder.insertBacktab(_:)):
+            indentLine(outdent: true)
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Tab nests a new line under the line above (one level deeper at most); Shift-Tab takes it back out.
+    /// A server todo's line keeps its place: moving it isn't something the server can take.
+    private func indentLine(outdent: Bool) {
+        guard let storage = textView.textStorage else { return }
+        let text = storage.string as NSString
+        let selection = textView.selectedRange()
+        let line = text.lineRange(for: NSRange(location: selection.location, length: 0))
+        var hasID = false
+        storage.enumerateAttribute(Self.idKey, in: line) { value, _, stop in
+            if value != nil { hasID = true; stop.pointee = true }
+        }
+        guard !hasID else { return }
+        let depth = TodoSheet.indentDepth(text.substring(with: line))
+        let edit: NSRange
+        let replacement: String
+        if outdent {
+            guard depth > 0 else { return }
+            var length = 0
+            while length < 4, line.location + length < text.length, text.character(at: line.location + length) == 0x20 { length += 1 }
+            if length == 0 || length < 4 && text.character(at: line.location + length) == 0x09 { length += 1 }
+            edit = NSRange(location: line.location, length: length)
+            replacement = ""
+        } else {
+            guard line.location > 0 else { return }
+            let above = text.lineRange(for: NSRange(location: line.location - 1, length: 0))
+            guard depth <= TodoSheet.indentDepth(text.substring(with: above)) else { return }
+            edit = NSRange(location: line.location, length: 0)
+            replacement = "\t"
+        }
+        textView.insertText(replacement, replacementRange: edit)
+        let shift = (replacement as NSString).length - edit.length
+        textView.setSelectedRange(NSRange(location: max(line.location, selection.location + shift), length: selection.length))
+    }
+
+    /// The lines with the todo each shows. A line split by Return keeps its todo on the first half only.
+    private func currentLines() -> [TodoSheet.Line] {
+        guard let storage = textView.textStorage else { return [] }
+        let text = storage.string as NSString
+        var seen = Set<String>()
+        var lines: [TodoSheet.Line] = []
+        var copies: [NSRange] = []
+        text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byLines) { line, range, _, _ in
+            var lineID: String?
+            storage.enumerateAttribute(Self.idKey, in: range) { value, run, _ in
+                guard let id = value as? String else { return }
+                if lineID == nil, !seen.contains(id) {
+                    lineID = id
+                } else if id != lineID {
+                    copies.append(run)
+                }
+            }
+            if let lineID { seen.insert(lineID) }
+            lines.append(TodoSheet.Line(text: line ?? "", id: lineID))
+        }
+        for run in copies { storage.removeAttribute(Self.idKey, range: run) }
+        return lines
+    }
+
+    private func restyle() {
+        guard let storage = textView.textStorage, !textView.hasMarkedText() else { return }
+        Markdown.style(storage, base: baseAttributes(), numbering: Settings.shared.listNumbering)
+        if let layoutManager = textView.textLayoutManager {
+            layoutManager.invalidateLayout(for: layoutManager.documentRange)
+            layoutManager.textViewportLayoutController.layoutViewport()
+        }
+        updateTypingAttributes()
+    }
+
+    private func updateTypingAttributes() {
+        guard !textView.hasMarkedText() else { return }
+        textView.typingAttributes = Markdown.typingAttributes(
+            at: textView.selectedRange().location, in: textView.string as NSString, base: baseAttributes())
+    }
+
+    private func updateFooter() {
+        var parts: [String] = []
+        if sending {
+            parts.append("보내는 중…")
+        } else if !draft.isEmpty {
+            var counts: [String] = []
+            if !draft.done.isEmpty { counts.append("완료 \(draft.done.count)") }
+            if !draft.added.isEmpty { counts.append("추가 \(draft.addedCount)") }
+            parts.append("⌘↩ 보내기 · " + counts.joined(separator: " · "))
+        } else if loading && todos == nil {
+            parts.append("불러오는 중…")
+        } else {
+            parts.append("체크하거나 새 줄을 쓰고 ⌘↩로 보내요")
+        }
+        if editedTitles > 0 { parts.append("제목 수정은 보내지 않아요") }
+        if draft.added.contains(where: { $0.parentID != nil }) { parts.append("기존 할 일 아래 줄은 따로 추가돼요") }
+        if let loadError, !sending { parts.insert("⚠︎ " + loadError, at: 0) }
+        footer.stringValue = parts.joined(separator: " · ")
+        footer.textColor = draft.isEmpty ? .secondaryLabelColor : .labelColor
+    }
+
+    // MARK: - Draft
+
+    private struct StoredDraft: Codable {
+        let server: String
+        let draft: TodoDraft
+    }
+
+    private func loadDraft() -> TodoDraft {
+        guard let data = UserDefaults.standard.data(forKey: Self.draftKey),
+              let stored = try? JSONDecoder().decode(StoredDraft.self, from: data),
+              stored.server == server else { return TodoDraft() }
+        return stored.draft
+    }
+
+    private func saveDraft() {
+        guard let server else { return }
+        if draft.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.draftKey)
+        } else if let data = try? JSONEncoder().encode(StoredDraft(server: server, draft: draft)) {
+            UserDefaults.standard.set(data, forKey: Self.draftKey)
+        }
+    }
+}

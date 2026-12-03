@@ -99,6 +99,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
 
     var tabs: [NoteTab] = []
     var selectedIndex = 0
+    /// The pinned todo tab is showing instead of a note.
+    var showingTodos = false
+    var todoView: TodoEditorView!
+    var toast: ToastView!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory) // no Dock icon, menu-bar only
@@ -112,6 +116,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         }
         registerGlobalHotKey()
         installTerminationHooks()
+        NotificationCenter.default.addObserver(forName: TodoService.didChange, object: nil, queue: .main) { [weak self] note in
+            let justConnected = note.userInfo?["justConnected"] as? Bool == true
+            MainActor.assumeIsolated { self?.todoServiceChanged(justConnected: justConnected) }
+        }
+        TodoService.shared.start()
     }
 
     /// Opening the app again (Finder, Spotlight) shows the panel: the way back when the menu bar icon is hidden.
@@ -255,6 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         backgroundView.alphaValue = settings.opacity
         tintView.alphaValue = settings.opacity
         applyEditorFont()
+        todoView.applyFont()
         textView.isContinuousSpellCheckingEnabled = settings.spellCheck
         textView.isAutomaticSpellingCorrectionEnabled = settings.spellCheck
     }
@@ -476,7 +486,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                 self.hideOverlay()
             } else {
                 self.panel.makeKey()
-                self.panel.makeFirstResponder(self.textView)
+                self.focusCurrentView()
             }
         }
     }
@@ -527,6 +537,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         tabBar.onClose = { [weak self] in self?.closeTab($0) }
         tabBar.onAdd = { [weak self] in self?.addTabAction() }
         tabBar.onMove = { [weak self] in self?.moveTab(from: $0, to: $1) }
+        tabBar.onSelectPinned = { [weak self] in self?.selectTodos() }
         container.addSubview(tabBar)
 
         gearButton = IconButton(symbolName: "gearshape", pointSize: 12, weight: .medium, cornerRadius: 6, label: "설정")
@@ -565,6 +576,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         textView.textLayoutManager?.delegate = markdownLayoutDelegate
         scrollView.documentView = textView
 
+        todoView = TodoEditorView(frame: .zero)
+        todoView.isHidden = true
+        todoView.baseAttributes = { [weak self] in self?.editorAttributes ?? [:] }
+        todoView.onChange = { [weak self] in self?.refreshTabBar() }
+        todoView.onToast = { [weak self] in self?.showToast($0, detail: $1, style: $2) }
+        container.addSubview(todoView)
+
+        toast = ToastView(frame: .zero)
+        container.addSubview(toast)
+
         layoutContent()
         textView.frame = NSRect(origin: .zero, size: scrollView.contentSize)
         applyEditorFont()
@@ -599,6 +620,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         separator.frame = NSRect(x: 0, y: tabBar.frame.minY - 8, width: bounds.width, height: 1)
         let editorTop = separator.frame.minY - 2
         scrollView.frame = NSRect(x: side, y: bottom, width: bounds.width - side * 2, height: max(40, editorTop - bottom))
+        todoView?.frame = scrollView.frame
+        layoutToast()
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -656,7 +679,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         positionPanelForShow()
         NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
-        panel.makeFirstResponder(textView)
+        if showingTodos { todoView.reload() } // the list may have changed on another device
+        focusCurrentView()
+    }
+
+    /// The note editor, or the todo tab's input field.
+    func focusCurrentView() {
+        panel.makeFirstResponder(showingTodos ? todoView.textView : textView)
     }
 
     func hideOverlay() {
@@ -701,6 +730,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         }
         guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
         return runSlashCommand(atLineEnd: false) || continueMarkdownList()
+    }
+
+    // MARK: - Todos
+
+    var todoTabTitle: String? {
+        guard TodoService.shared.supportsTodos else { return nil }
+        let count = todoView.openCount
+        let name = TodoService.shared.serverName ?? "할 일"
+        return name + (count > 0 ? " [\(count)]" : "") + (todoView.hasPending ? " •" : "")
+    }
+
+    func selectTodos() {
+        guard TodoService.shared.supportsTodos else { return }
+        if !showingTodos {
+            commitCurrentText()
+            persistState()
+            setShowingTodos(true)
+        }
+        todoView.reload()
+        focusCurrentView()
+    }
+
+    func setShowingTodos(_ show: Bool) {
+        guard show != showingTodos else { return }
+        showingTodos = show
+        todoView.isHidden = !show
+        scrollView.isHidden = show
+        refreshTabBar()
+    }
+
+    func todoServiceChanged(justConnected: Bool) {
+        if !TodoService.shared.supportsTodos && showingTodos { setShowingTodos(false) }
+        refreshTabBar()
+        guard justConnected else { return }
+        if !panel.isVisible { showOverlay() }
+        if TodoService.shared.supportsTodos {
+            selectTodos()
+            showToast("연결됐어요", style: .success)
+        } else {
+            showToast("연결됐지만 할 일 도구가 없는 서버예요", style: .warning)
+        }
+    }
+
+    func showToast(_ title: String, detail: String? = nil, style: ToastView.Style = .info) {
+        toast.show(title, detail: detail, style: style)
+        layoutToast()
+    }
+
+    func layoutToast() {
+        guard let toast, let bounds = panel.contentView?.bounds else { return }
+        toast.place(in: bounds, bottom: showingTodos ? 32 : 14)
     }
 
     /// Return on a list/quote line starts the next item; on an empty item it ends the list.
@@ -905,6 +985,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             if key == kVK_ANSI_T { addTabAction(); return true }
             if key == kVK_ANSI_W { closeCurrentTab(); return true }
             if key == kVK_ANSI_Comma { toggleSettings(); return true }
+            // ⌘↩ in the todo tab sends its checks and new lines.
+            if key == kVK_Return, showingTodos { todoView.send(); return true }
             // ⌘↩ in a command box runs it.
             if key == kVK_Return, let box = focusedText?.delegate as? CodeBlockView, box.runCommand() { return true }
             // A menu-bar-only app has no Edit menu, which is what normally delivers these.
@@ -960,7 +1042,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     func refreshTabBar() {
-        tabBar.update(titles: tabs.map(tabTitle(for:)), selectedIndex: selectedIndex)
+        tabBar.setPinned(title: todoTabTitle, selected: showingTodos)
+        tabBar.update(titles: tabs.map(tabTitle(for:)), selectedIndex: showingTodos ? -1 : selectedIndex)
     }
 
     func loadSelectedTabIntoEditor() {
@@ -976,6 +1059,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
 
     func selectTab(_ index: Int) {
         guard tabs.indices.contains(index) else { return }
+        setShowingTodos(false)
         if index != selectedIndex {
             commitCurrentText()
             selectedIndex = index
@@ -1004,6 +1088,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
 
     @objc func addTabAction() {
         if !panel.isVisible { showOverlay() }
+        setShowingTodos(false)
         commitCurrentText()
         tabs.append(NoteTab(id: UUID().uuidString, text: ""))
         selectedIndex = tabs.count - 1
@@ -1029,7 +1114,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     @objc func closeCurrentTab() {
-        if tabs.count == 1 {
+        if showingTodos {
+            selectTab(selectedIndex) // the todo tab can't close: ⌘W goes back to the note
+        } else if tabs.count == 1 {
             hideOverlay()
         } else {
             closeTab(selectedIndex)
