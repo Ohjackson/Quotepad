@@ -62,6 +62,8 @@ cd Quotepad
 
 To start Quotepad at login, open the gear menu in the panel (or the menu bar icon) and turn on **Launch at login**.
 
+To hide the menu bar icon, turn off **Show menu bar icon** in the gear menu (or choose **Hide Menu Bar Icon** from the icon). <kbd>⌘</kbd> <kbd>'</kbd> still opens the panel, and opening Quotepad again from Finder or Spotlight shows it too.
+
 ## Usage
 
 | Shortcut | Action |
