@@ -106,6 +106,13 @@ The todo tab and `/t` appear when the server offers these three tools (the todo 
 | `add_todo` | `{"items": [{"title": "…", "children": [{"title": "…"}]}, …]}` (up to 10 items per call, 10 children each) | nothing (success unless `isError`) |
 | `complete_todo` | `{"itemId": "…"}` | `status`: `"completed"`, or `"already_done"` / `"not_found"` / `"conflict"` (the list is reloaded) |
 
+Two optional arguments are used only when the tool's `inputSchema` lists them:
+
+| Argument | Quotepad uses it for |
+| --- | --- |
+| `list_todos` `{"focus": true}` | **Settings → 할 일 목록 → 오늘 포커스**: the tab lists only today's focus list. The result's `focusDate` (`yyyy-MM-dd`) is the day that list was picked for; a list from another day is shown as not picked yet. |
+| `add_todo` item `parentId` | A line typed under an existing todo is added as its step (with the steps typed under it). Without it, such a line is added as a todo of its own. |
+
 Nothing in the todo tab is sent until <kbd>⌘</kbd><kbd>Return</kbd>: a checked box is only a mark (<kbd>⌘</kbd><kbd>Z</kbd> or another click takes it back), and the marks and new lines are kept across restarts until they're sent. Editing an existing todo's title isn't sent (the convention has no edit tool). When the server can't be reached, a `/t` line stays in the note as you typed it: press <kbd>Return</kbd> on it again to resend.
 
 ## Where your notes live

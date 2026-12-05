@@ -244,7 +244,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         backgroundView.alphaValue = settings.opacity
         tintView.alphaValue = settings.opacity
         applyEditorFont()
-        todoView.applyFont()
+        todoView.settingsChanged()
         textView.isContinuousSpellCheckingEnabled = settings.spellCheck
         textView.isAutomaticSpellingCorrectionEnabled = settings.spellCheck
     }
