@@ -414,6 +414,8 @@ final class MCPClient {
     /// The server's short machine name (`serverInfo.name`).
     private(set) var serverName: String?
     private(set) var toolNames: Set<String> = []
+    /// Each tool's `inputSchema`, to tell which optional arguments the server takes.
+    private(set) var toolSchemas: [String: [String: Any]] = [:]
     private var sessionID: String?
     private var nextID = 1
 
@@ -440,7 +442,11 @@ final class MCPClient {
         serverTitle = (info?["title"] as? String) ?? serverName
         _ = try await send(["jsonrpc": "2.0", "method": "notifications/initialized"])
         let tools = try await request("tools/list", [:])
-        toolNames = Set(((tools["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
+        let listed = (tools["tools"] as? [[String: Any]]) ?? []
+        toolNames = Set(listed.compactMap { $0["name"] as? String })
+        toolSchemas = Dictionary(listed.compactMap { tool in
+            (tool["name"] as? String).map { ($0, tool["inputSchema"] as? [String: Any] ?? [:]) }
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     func callTool(_ name: String, _ arguments: [String: Any]) async throws -> MCPToolResult {

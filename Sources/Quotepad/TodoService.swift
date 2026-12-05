@@ -74,6 +74,27 @@ final class TodoService {
     /// Remembered from the last successful connection, so the tab stays put while offline.
     var supportsTodos: Bool { serverURL != nil && Settings.shared.mcpSupportsTodos }
 
+    /// Optional arguments of the todo convention, used only when the server's tool schemas list them.
+    enum Option: String {
+        /// `list_todos {"focus": true}`: only today's focus list, with `focusDate` in the result.
+        case focus
+        /// `add_todo` items with `parentId`: a step of an existing top-level todo.
+        case parentID = "parentId"
+    }
+
+    func supports(_ option: Option) -> Bool { Settings.shared.mcpTodoOptions.contains(option.rawValue) }
+
+    static func options(in schemas: [String: [String: Any]]) -> [Option] {
+        func properties(_ schema: Any?) -> [String: Any] {
+            (schema as? [String: Any])?["properties"] as? [String: Any] ?? [:]
+        }
+        var options: [Option] = []
+        if properties(schemas["list_todos"])["focus"] != nil { options.append(.focus) }
+        let item = (properties(schemas["add_todo"])["items"] as? [String: Any])?["items"]
+        if properties(item)["parentId"] != nil { options.append(.parentID) }
+        return options
+    }
+
     /// Connects to the saved server in the background at launch.
     func start() {
         guard let server = serverURL else { return }
@@ -115,6 +136,7 @@ final class TodoService {
         Settings.shared.mcpServerTitle = nil
         Settings.shared.mcpServerName = nil
         Settings.shared.mcpSupportsTodos = false
+        Settings.shared.mcpTodoOptions = []
         client = nil
         update(.disconnected)
     }
@@ -143,13 +165,21 @@ final class TodoService {
         var sent = 0
         var batch: [[String: Any]] = []
         var batchItems = 0
+        let underParent = supports(.parentID)
         for item in items {
-            let pieces = Self.payload(for: item)
+            let pieces = Self.payload(for: item, underParent: underParent)
             if !batch.isEmpty && batch.count + pieces.count > Self.addBatchSize {
                 do { try await add(batch) } catch { return (sent, error) }
                 sent += batchItems
                 batch = []
                 batchItems = 0
+            }
+            if pieces.count > Self.addBatchSize { // many steps for one existing todo: several calls
+                for start in stride(from: 0, to: pieces.count, by: Self.addBatchSize) {
+                    do { try await add(Array(pieces[start..<min(start + Self.addBatchSize, pieces.count)])) } catch { return (sent, error) }
+                }
+                sent += 1
+                continue
             }
             batch += pieces
             batchItems += 1
@@ -165,7 +195,12 @@ final class TodoService {
     private static let maxChildren = 10
 
     /// One `add_todo` item with its steps; steps past the limit go in as todos of their own.
-    static func payload(for item: NewTodo) -> [[String: Any]] {
+    /// Typed under an existing todo (and the server takes `parentId`), it and its own steps all become
+    /// steps of that todo: steps are one level deep.
+    static func payload(for item: NewTodo, underParent: Bool) -> [[String: Any]] {
+        if underParent, let parent = item.parentID {
+            return ([item.title] + item.children).map { ["title": $0, "parentId": parent] }
+        }
         var first: [String: Any] = ["title": item.title]
         let children = item.children.prefix(maxChildren).map { ["title": $0] }
         if !children.isEmpty { first["children"] = Array(children) }
@@ -229,6 +264,7 @@ final class TodoService {
             Settings.shared.mcpServerTitle = client.serverTitle ?? url.host
             Settings.shared.mcpServerName = client.serverName ?? client.serverTitle ?? url.host
             Settings.shared.mcpSupportsTodos = Self.conventionTools.isSubset(of: client.toolNames)
+            Settings.shared.mcpTodoOptions = Self.options(in: client.toolSchemas).map(\.rawValue)
             self.client = client
         }
         prepareTask = task

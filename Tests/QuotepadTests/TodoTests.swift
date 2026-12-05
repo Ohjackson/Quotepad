@@ -130,10 +130,39 @@ final class TodoSheetTests: XCTestCase {
     @MainActor
     func testPayloadSplitsStepsPastTheLimit() {
         let item = NewTodo(title: "Trip", children: (1...12).map { "s\($0)" })
-        let payload = TodoService.payload(for: item)
+        let payload = TodoService.payload(for: item, underParent: true)
         XCTAssertEqual(payload.count, 3)
         XCTAssertEqual((payload[0]["children"] as? [[String: String]])?.count, 10)
         XCTAssertEqual(payload[2]["title"] as? String, "s12")
+    }
+
+    @MainActor
+    func testStepsOfAnExistingTodoCarryItsIDWhenTheServerTakesIt() {
+        let item = NewTodo(title: "Outline", children: ["Intro"], parentID: "a")
+        XCTAssertEqual(TodoService.payload(for: item, underParent: true).map { $0["parentId"] as? String }, ["a", "a"])
+        XCTAssertEqual(TodoService.payload(for: item, underParent: true).map { $0["title"] as? String }, ["Outline", "Intro"])
+        let plain = TodoService.payload(for: item, underParent: false)
+        XCTAssertEqual(plain.count, 1)
+        XCTAssertNil(plain[0]["parentId"])
+    }
+
+    func testLinesUnderAServerStepGoUnderItsTopLevelTodo() {
+        let draft = TodoSheet.draft(from: [
+            .init(text: "- [ ] Plan", id: "a"),
+            .init(text: "\t- [ ] Outline", id: "b"),
+            .init(text: "\t\t- [ ] Intro", id: nil),
+        ])
+        XCTAssertEqual(draft.added, [NewTodo(title: "Intro", parentID: "a")])
+    }
+
+    @MainActor
+    func testOptionsComeFromTheToolSchemas() {
+        let schemas: [String: [String: Any]] = [
+            "list_todos": ["properties": ["includeBacklog": [:], "focus": [:]]],
+            "add_todo": ["properties": ["items": ["items": ["properties": ["title": [:], "parentId": [:]]]]]],
+        ]
+        XCTAssertEqual(TodoService.options(in: schemas), [.focus, .parentID])
+        XCTAssertEqual(TodoService.options(in: ["list_todos": ["properties": ["includeBacklog": [:]]]]), [])
     }
 
     func testParse() {
