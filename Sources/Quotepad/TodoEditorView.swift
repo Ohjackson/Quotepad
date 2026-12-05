@@ -144,7 +144,7 @@ final class TodoTextView: NSTextView {
         guard shouldChangeText(in: mark, replacementString: replacement) else { return }
         textStorage?.replaceCharacters(in: mark, with: replacement) // keeps the line's todo id
         didChangeText()
-        undoManager?.setActionName(replacement == "x" ? "체크" : "체크 해제")
+        undoManager?.setActionName(replacement == "x" ? String(localized: "Check") : String(localized: "Uncheck"))
     }
 }
 
@@ -280,10 +280,10 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
                 if listing.isFocus && listing.focusDate != Self.dayKey() {
                     // The server's list is from another day: the app hasn't picked today's yet.
                     self.todos = []
-                    self.focusNote = "오늘 포커스를 아직 고르지 않았어요"
+                    self.focusNote = String(localized: "Today's focus hasn't been picked yet")
                 } else {
                     self.todos = listing.todos
-                    if listing.isFocus && listing.todos.isEmpty { self.focusNote = "오늘 포커스가 비어 있어요" }
+                    if listing.isFocus && listing.todos.isEmpty { self.focusNote = String(localized: "Today's focus is empty") }
                 }
                 self.render()
             } catch {
@@ -345,7 +345,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         guard !sending, !textView.hasMarkedText() else { return }
         let outgoing = draft
         guard !outgoing.isEmpty else {
-            onToast?("보낼 것이 없어요", "체크하거나 새 줄을 쓰고 ⌘↩", .info)
+            onToast?(String(localized: "Nothing to send"), String(localized: "Check a box or write a new line, then ⌘↩"), .info)
             return
         }
         sending = true
@@ -382,15 +382,15 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             self.render()
 
             var parts: [String] = []
-            if completed > 0 { parts.append("완료 \(completed)") }
-            if added > 0 { parts.append("추가 \(added)") }
+            if completed > 0 { parts.append(String(localized: "Done \(completed)")) }
+            if added > 0 { parts.append(String(localized: "Added \(added)")) }
             if let problem {
-                self.onToast?(problem, (parts.isEmpty ? "" : parts.joined(separator: " · ") + " 보냄 · ") + "남은 건 다시 ⌘↩", .warning)
+                self.onToast?(problem, (parts.isEmpty ? "" : String(localized: "\(parts.joined(separator: " · ")) sent · ")) + String(localized: "⌘↩ again for the rest"), .warning)
             } else {
                 if parts.isEmpty {
-                    self.onToast?("목록을 새로 불러왔어요", "다른 기기에서 바뀌었어요", .info)
+                    self.onToast?(String(localized: "Reloaded the list"), String(localized: "It changed on another device"), .info)
                 } else {
-                    self.onToast?("보냈어요", parts.joined(separator: " · "), .success)
+                    self.onToast?(String(localized: "Sent"), parts.joined(separator: " · "), .success)
                 }
             }
             self.reload()
@@ -550,23 +550,23 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         header.stringValue = Self.headerText(focus: listedFocus ?? TodoService.shared.listsFocus)
         var parts: [String] = []
         if sending {
-            parts.append("보내는 중…")
+            parts.append(String(localized: "Sending…"))
         } else if !draft.isEmpty {
             var counts: [String] = []
-            if !draft.done.isEmpty { counts.append("완료 \(draft.done.count)") }
-            if !draft.added.isEmpty { counts.append("추가 \(draft.addedCount)") }
-            parts.append("⌘↩ 보내기 · " + counts.joined(separator: " · "))
+            if !draft.done.isEmpty { counts.append(String(localized: "Done \(draft.done.count)")) }
+            if !draft.added.isEmpty { counts.append(String(localized: "Added \(draft.addedCount)")) }
+            parts.append(String(localized: "⌘↩ to send · ") + counts.joined(separator: " · "))
         } else if loading && todos == nil {
-            parts.append("불러오는 중…")
+            parts.append(String(localized: "Loading…"))
         } else {
-            parts.append("체크하거나 새 줄을 쓰고 ⌘↩로 보내요")
+            parts.append(String(localized: "Check boxes or write new lines, then send them with ⌘↩"))
         }
-        if editedTitles > 0 { parts.append("제목 수정은 보내지 않아요") }
+        if editedTitles > 0 { parts.append(String(localized: "Title edits aren't sent")) }
         if draft.added.contains(where: { $0.parentID != nil }) && !TodoService.shared.supports(.parentID) {
-            parts.append("기존 할 일 아래 줄은 따로 추가돼요")
+            parts.append(String(localized: "Lines under existing todos are added on their own"))
         }
         if listedFocus == true && draft.added.contains(where: { $0.parentID == nil }) {
-            parts.append("새 할 일은 메인 목록에 들어가요")
+            parts.append(String(localized: "New todos go to the main list"))
         }
         if let focusNote, draft.isEmpty, !sending { parts = [focusNote] }
         if let loadError, !sending { parts.insert("⚠︎ " + loadError, at: 0) }

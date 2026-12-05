@@ -156,8 +156,8 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
     private let scrollView = HorizontalScrollView()
     private let editor = NSTextView()
     private let placeholder = NSTextField(labelWithString: "")
-    private let copyButton = IconButton(symbolName: "doc.on.doc", pointSize: 11, weight: .medium, cornerRadius: 5, label: "복사")
-    private let runButton = IconButton(symbolName: "play.fill", pointSize: 10, weight: .medium, cornerRadius: 5, label: "터미널에서 실행")
+    private let copyButton = IconButton(symbolName: "doc.on.doc", pointSize: 11, weight: .medium, cornerRadius: 5, label: String(localized: "Copy"))
+    private let runButton = IconButton(symbolName: "play.fill", pointSize: 10, weight: .medium, cornerRadius: 5, label: String(localized: "Run in Terminal"))
     /// The dimmed "$" in front of a command.
     private let prompt = NSTextField(labelWithString: "$")
     private let languageMenu = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -211,13 +211,13 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
         scrollView.verticalScrollElasticity = .none
         addSubview(scrollView)
 
-        placeholder.stringValue = isCode ? "코드" : isCommand ? "실행할 명령어 (▶ 또는 ⌘↩로 실행)" : "이메일, 명령어 등 복사할 내용"
+        placeholder.stringValue = isCode ? String(localized: "Code") : isCommand ? String(localized: "Command to run (▶ or ⌘↩)") : String(localized: "Something to copy: an email, a command…")
         placeholder.font = Self.font
         placeholder.textColor = .placeholderTextColor
         placeholder.isHidden = !attachment.content.isEmpty
         addSubview(placeholder, positioned: .below, relativeTo: scrollView)
 
-        copyButton.toolTip = "복사"
+        copyButton.toolTip = String(localized: "Copy")
         copyButton.onClick = { [weak self] in self?.copyContent() }
         addSubview(copyButton)
 
@@ -225,7 +225,7 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
             prompt.font = Self.font
             prompt.textColor = NSColor.systemGreen.withAlphaComponent(0.8)
             addSubview(prompt)
-            runButton.toolTip = "터미널에서 실행 (⌘↩)"
+            runButton.toolTip = String(localized: "Run in Terminal (⌘↩)")
             runButton.onClick = { [weak self] in self?.runCommand() }
             addSubview(runButton)
         }
@@ -249,7 +249,7 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
         }
 
         setAccessibilityRole(.group)
-        setAccessibilityLabel(isCode ? "코드 블록" : isCommand ? "실행 박스" : "복사 박스")
+        setAccessibilityLabel(isCode ? String(localized: "Code block") : isCommand ? String(localized: "Run box") : String(localized: "Copy box"))
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -319,12 +319,12 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
         guard !attachment.content.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(attachment.content, forType: .string)
-        copyButton.setSymbol("checkmark", label: "복사됨")
-        copyButton.toolTip = "복사됨"
+        copyButton.setSymbol("checkmark", label: String(localized: "Copied"))
+        copyButton.toolTip = String(localized: "Copied")
         copyResetWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.copyButton.setSymbol("doc.on.doc", label: "복사")
-            self?.copyButton.toolTip = "복사"
+            self?.copyButton.setSymbol("doc.on.doc", label: String(localized: "Copy"))
+            self?.copyButton.toolTip = String(localized: "Copy")
         }
         copyResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
@@ -337,9 +337,9 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
         let command = attachment.content.trimmingCharacters(in: .whitespaces)
         guard !command.isEmpty else { return true }
         CommandRunner.run(command)
-        runButton.setSymbol("checkmark", label: "실행함")
+        runButton.setSymbol("checkmark", label: String(localized: "Ran"))
         runResetWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.runButton.setSymbol("play.fill", label: "터미널에서 실행") }
+        let work = DispatchWorkItem { [weak self] in self?.runButton.setSymbol("play.fill", label: String(localized: "Run in Terminal")) }
         runResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
         return true
@@ -367,7 +367,7 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
     private func syncLanguageMenu() {
         let id = attachment.language ?? detectedLanguage?.id ?? CodeLanguage.plainTextID
         languageMenu.selectItem(at: max(0, languageMenu.indexOfItem(withRepresentedObject: id)))
-        languageMenu.toolTip = attachment.language == nil && detectedLanguage != nil ? "언어 (자동 인식)" : "언어"
+        languageMenu.toolTip = attachment.language == nil && detectedLanguage != nil ? String(localized: "Language (detected)") : String(localized: "Language")
         resizeSubviews(withOldSize: bounds.size) // the menu's width follows the name
     }
 

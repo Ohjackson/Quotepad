@@ -212,13 +212,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button?.image = NSImage(systemSymbolName: "note.text", accessibilityDescription: "Quotepad")
         let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "메모 열기/닫기 (⌘')", action: #selector(toggleOverlay), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "새 탭 (⌘T)", action: #selector(addTabAction), keyEquivalent: ""))
-        menu.addItem(NSMenuItem(title: "설정… (⌘,)", action: #selector(openSettings), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: String(localized: "Show/Hide Notes (⌘')"), action: #selector(toggleOverlay), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: String(localized: "New Tab (⌘T)"), action: #selector(addTabAction), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: String(localized: "Settings… (⌘,)"), action: #selector(openSettings), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "로그인 시 자동 실행", action: #selector(toggleLaunchAtLogin), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: String(localized: "Open at Login"), action: #selector(toggleLaunchAtLogin), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(NSMenuItem(title: "종료", action: #selector(quit), keyEquivalent: "q"))
+        menu.addItem(NSMenuItem(title: String(localized: "Quit"), action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
     }
 
@@ -230,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
 
     @objc func toggleLaunchAtLogin() {
         if let message = LoginItem.setEnabled(!LoginItem.isEnabled) {
-            showAlert("로그인 항목 설정에 실패했어요", message)
+            showAlert(String(localized: "Couldn't change the login item"), message)
         }
     }
 
@@ -520,8 +520,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         tabBar.onSelectPinned = { [weak self] in self?.selectTodos() }
         container.addSubview(tabBar)
 
-        gearButton = IconButton(symbolName: "gearshape", pointSize: 12, weight: .medium, cornerRadius: 6, label: "설정")
-        gearButton.toolTip = "설정 (⌘,)"
+        gearButton = IconButton(symbolName: "gearshape", pointSize: 12, weight: .medium, cornerRadius: 6, label: String(localized: "Settings"))
+        gearButton.toolTip = String(localized: "Settings (⌘,)")
         gearButton.onClick = { [weak self] in self?.toggleSettings() }
         container.addSubview(gearButton)
 
@@ -618,7 +618,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         Settings.shared.lastFrame = panel.frame
     }
 
-    /// Size always comes back; position only when "마지막 위치" is chosen and still on a screen.
+    /// Size always comes back; position only when String(localized: "Last position") is chosen and still on a screen.
     func positionPanelForShow() {
         let settings = Settings.shared
         if let saved = settings.lastFrame {
@@ -727,9 +727,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         guard TodoService.shared.supportsTodos else {
             NSSound.beep()
             if TodoService.shared.serverURL == nil {
-                showToast("연결된 할 일 서버가 없어요", detail: "⌘, → 연결", style: .warning)
+                showToast(String(localized: "No todo server is connected"), detail: String(localized: "⌘, → Connection"), style: .warning)
             } else {
-                showToast("이 서버는 할 일 도구를 지원하지 않아요", style: .warning)
+                showToast(String(localized: "This server doesn't offer todo tools"), style: .warning)
             }
             return true
         }
@@ -742,10 +742,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             do {
                 try await TodoService.shared.addTodo(title)
                 self?.markTodoLineSent(line, title: title, inTab: tabID)
-                self?.showToast("할 일로 보냈어요", style: .success)
+                self?.showToast(String(localized: "Sent as a todo"), style: .success)
                 if self?.showingTodos == true { self?.todoView.reload() }
             } catch {
-                self?.showToast(TodoService.message(for: error), detail: "그 줄에서 Enter로 다시 보내기", style: .warning)
+                self?.showToast(TodoService.message(for: error), detail: String(localized: "Press Enter on that line to resend"), style: .warning)
             }
         }
         return true
@@ -786,7 +786,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     var todoTabTitle: String? {
         guard TodoService.shared.supportsTodos else { return nil }
         let count = todoView.openCount
-        let name = TodoService.shared.serverName ?? "할 일"
+        let name = TodoService.shared.serverName ?? String(localized: "Todos")
         return name + (count > 0 ? " [\(count)]" : "") + (todoView.hasPending ? " •" : "")
     }
 
@@ -816,9 +816,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         if !panel.isVisible { showOverlay() }
         if TodoService.shared.supportsTodos {
             selectTodos()
-            showToast("연결됐어요", style: .success)
+            showToast(String(localized: "Connected"), style: .success)
         } else {
-            showToast("연결됐지만 할 일 도구가 없는 서버예요", style: .warning)
+            showToast(String(localized: "Connected, but the server has no todo tools"), style: .warning)
         }
     }
 
@@ -1087,7 +1087,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                 return String(title.prefix(80))
             }
         }
-        return "새 메모"
+        return String(localized: "New Note")
     }
 
     func refreshTabBar() {

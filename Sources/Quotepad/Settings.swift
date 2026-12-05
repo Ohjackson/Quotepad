@@ -6,9 +6,9 @@ enum ThemeMode: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: return "시스템"
-        case .light: return "라이트"
-        case .dark: return "다크"
+        case .system: return String(localized: "System")
+        case .light: return String(localized: "Light")
+        case .dark: return String(localized: "Dark")
         }
     }
 
@@ -26,9 +26,9 @@ enum EditorFont: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .system: return "시스템"
-        case .monospaced: return "고정폭"
-        case .serif: return "세리프"
+        case .system: return String(localized: "System")
+        case .monospaced: return String(localized: "Monospaced")
+        case .serif: return String(localized: "Serif")
         }
     }
 
@@ -63,8 +63,8 @@ enum OpenPosition: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .topCenter: return "화면 위쪽 가운데"
-        case .lastPosition: return "마지막 위치"
+        case .topCenter: return String(localized: "Top center of the screen")
+        case .lastPosition: return String(localized: "Last position")
         }
     }
 }
@@ -75,13 +75,13 @@ struct BackgroundTint {
     let color: NSColor? // nil = plain translucent material
 
     static let all: [BackgroundTint] = [
-        BackgroundTint(id: "none", name: "기본", color: nil),
-        BackgroundTint(id: "yellow", name: "노랑", color: .dynamic(light: 0xFFF1A8, dark: 0x4D4318)),
-        BackgroundTint(id: "green", name: "초록", color: .dynamic(light: 0xD3F2DB, dark: 0x1E3D29)),
-        BackgroundTint(id: "blue", name: "파랑", color: .dynamic(light: 0xD4E6FF, dark: 0x1B2D47)),
-        BackgroundTint(id: "purple", name: "보라", color: .dynamic(light: 0xE6DBFF, dark: 0x302447)),
-        BackgroundTint(id: "pink", name: "분홍", color: .dynamic(light: 0xFFDCE7, dark: 0x472131)),
-        BackgroundTint(id: "graphite", name: "그래파이트", color: .dynamic(light: 0xE9E9EB, dark: 0x242426)),
+        BackgroundTint(id: "none", name: String(localized: "Default"), color: nil),
+        BackgroundTint(id: "yellow", name: String(localized: "Yellow"), color: .dynamic(light: 0xFFF1A8, dark: 0x4D4318)),
+        BackgroundTint(id: "green", name: String(localized: "Green"), color: .dynamic(light: 0xD3F2DB, dark: 0x1E3D29)),
+        BackgroundTint(id: "blue", name: String(localized: "Blue"), color: .dynamic(light: 0xD4E6FF, dark: 0x1B2D47)),
+        BackgroundTint(id: "purple", name: String(localized: "Purple"), color: .dynamic(light: 0xE6DBFF, dark: 0x302447)),
+        BackgroundTint(id: "pink", name: String(localized: "Pink"), color: .dynamic(light: 0xFFDCE7, dark: 0x472131)),
+        BackgroundTint(id: "graphite", name: String(localized: "Graphite"), color: .dynamic(light: 0xE9E9EB, dark: 0x242426)),
     ]
 
     static func find(_ id: String) -> BackgroundTint {

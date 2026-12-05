@@ -19,14 +19,14 @@ enum MCPError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidURL: return "https:// 로 시작하는 서버 주소를 넣어 주세요"
-        case .unauthorized: return "로그인이 만료됐어요. ⌘, → 연결에서 다시 연결해 주세요"
-        case .http(let code): return "서버가 오류로 응답했어요 (\(code))"
+        case .invalidURL: return String(localized: "Enter a server URL that starts with https://")
+        case .unauthorized: return String(localized: "Your sign-in expired. Reconnect in ⌘, → Connection")
+        case .http(let code): return String(localized: "The server responded with an error (\(code))")
         case .rpc(let message): return message
-        case .badResponse: return "서버 응답을 읽지 못했어요"
+        case .badResponse: return String(localized: "Couldn't read the server's response")
         case .discovery(let message): return message
-        case .oauth(let message): return "로그인에 실패했어요: \(message)"
-        case .timedOut: return "로그인 시간이 지났어요. 다시 연결해 주세요"
+        case .oauth(let message): return String(localized: "Sign-in failed: \(message)")
+        case .timedOut: return String(localized: "Sign-in timed out. Please connect again")
         }
     }
 }
@@ -159,15 +159,15 @@ enum OAuth {
         let issuerOrigin = Self.origin(of: issuer)
         guard let authorizeURL = URL(string: meta?["authorization_endpoint"] as? String ?? issuerOrigin.appendingPathComponent("authorize").absoluteString),
               let tokenURL = URL(string: meta?["token_endpoint"] as? String ?? issuerOrigin.appendingPathComponent("token").absoluteString) else {
-            throw MCPError.discovery("서버의 로그인 정보를 찾지 못했어요")
+            throw MCPError.discovery(String(localized: "Couldn't find the server's sign-in details"))
         }
         if let methods = meta?["code_challenge_methods_supported"] as? [String], !methods.contains("S256") {
-            throw MCPError.discovery("이 서버는 PKCE(S256) 로그인을 지원하지 않아요")
+            throw MCPError.discovery(String(localized: "This server doesn't support PKCE (S256) sign-in"))
         }
         let registrationURL = (meta?["registration_endpoint"] as? String).flatMap(URL.init(string:))
             ?? (meta == nil ? issuerOrigin.appendingPathComponent("register") : nil)
         guard let registrationURL else {
-            throw MCPError.discovery("이 서버는 앱 자동 등록을 지원하지 않아 연결할 수 없어요")
+            throw MCPError.discovery(String(localized: "This server doesn't let apps register themselves, so Quotepad can't connect"))
         }
         let scope = (resourceMeta?["scopes_supported"] as? [String] ?? meta?["scopes_supported"] as? [String])?.joined(separator: " ")
 
@@ -183,7 +183,7 @@ enum OAuth {
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
         ])
-        guard let clientID = registration["client_id"] as? String else { throw MCPError.oauth("client_id 없음") }
+        guard let clientID = registration["client_id"] as? String else { throw MCPError.oauth(String(localized: "no client_id")) }
         let clientSecret = registration["client_secret"] as? String
 
         // 4. Browser sign-in with PKCE.
@@ -202,13 +202,13 @@ enum OAuth {
         ]
         if let scope, !scope.isEmpty { items.append(URLQueryItem(name: "scope", value: scope)) }
         components?.queryItems = items
-        guard let url = components?.url else { throw MCPError.discovery("로그인 주소를 만들지 못했어요") }
+        guard let url = components?.url else { throw MCPError.discovery(String(localized: "Couldn't build the sign-in URL")) }
         _ = await MainActor.run { NSWorkspace.shared.open(url) }
 
         let callback = try await receiver.waitForCallback(timeout: 300)
         let query = Dictionary((callback.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
         if let error = query["error"] { throw MCPError.oauth(query["error_description"] ?? error) }
-        guard query["state"] == state, let code = query["code"] else { throw MCPError.oauth("잘못된 응답") }
+        guard query["state"] == state, let code = query["code"] else { throw MCPError.oauth(String(localized: "unexpected response")) }
 
         // 5. Code → tokens.
         var fields = [
@@ -245,7 +245,7 @@ enum OAuth {
     }
 
     private static func apply(_ tokens: [String: Any], to credentials: inout MCPCredentials) throws {
-        guard let access = tokens["access_token"] as? String else { throw MCPError.oauth("access_token 없음") }
+        guard let access = tokens["access_token"] as? String else { throw MCPError.oauth(String(localized: "no access_token")) }
         credentials.accessToken = access
         if let refresh = tokens["refresh_token"] as? String { credentials.refreshToken = refresh }
         if let seconds = (tokens["expires_in"] as? NSNumber)?.doubleValue {
@@ -386,7 +386,7 @@ final class LoopbackReceiver: @unchecked Sendable {
             let components = URLComponents(string: "http://127.0.0.1" + target)
             let isCallback = components?.path == "/callback"
             let body = isCallback
-                ? "<!doctype html><meta charset=utf-8><title>Quotepad</title><body style=\"font:15px -apple-system;padding:40px\">연결을 마쳤어요. 이 창을 닫고 Quotepad로 돌아가세요.</body>"
+                ? "<!doctype html><meta charset=utf-8><title>Quotepad</title><body style=\"font:15px -apple-system;padding:40px\">" + String(localized: "Connected. You can close this window and go back to Quotepad.") + "</body>"
                 : "Not found"
             let response = "HTTP/1.1 \(isCallback ? "200 OK" : "404 Not Found")\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
             connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
@@ -499,7 +499,7 @@ final class MCPClient {
         }
         guard let reply else { throw MCPError.badResponse }
         if let error = reply["error"] as? [String: Any] {
-            throw MCPError.rpc(error["message"] as? String ?? "서버가 요청을 거절했어요")
+            throw MCPError.rpc(error["message"] as? String ?? String(localized: "The server refused the request"))
         }
         return reply["result"] as? [String: Any]
     }
