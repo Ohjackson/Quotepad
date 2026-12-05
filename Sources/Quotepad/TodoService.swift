@@ -84,6 +84,9 @@ final class TodoService {
 
     func supports(_ option: Option) -> Bool { Settings.shared.mcpTodoOptions.contains(option.rawValue) }
 
+    /// The todo tab shows today's focus list.
+    var listsFocus: Bool { supports(.focus) && Settings.shared.todoListFocus }
+
     static func options(in schemas: [String: [String: Any]]) -> [Option] {
         func properties(_ schema: Any?) -> [String: Any] {
             (schema as? [String: Any])?["properties"] as? [String: Any] ?? [:]
@@ -143,16 +146,27 @@ final class TodoService {
 
     // MARK: - Todo convention
 
-    func listTodos() async throws -> [RemoteTodo] {
-        let result = try await call("list_todos", ["includeBacklog": false])
+    struct Listing {
+        let todos: [RemoteTodo]
+        /// Listed as today's focus.
+        let isFocus: Bool
+        /// With focus: the day (yyyy-MM-dd) the server's focus list was picked for; nil if never.
+        let focusDate: String?
+    }
+
+    func listTodos() async throws -> Listing {
+        try await ensureReady()
+        let focus = listsFocus
+        let result = try await call("list_todos", focus ? ["focus": true] : ["includeBacklog": false])
         if result.isError { throw MCPError.rpc(result.text) }
         guard let items = result.structured["todos"] as? [[String: Any]] else {
             throw MCPError.rpc("서버가 할 일 목록 형식(todos)을 보내지 않았어요")
         }
-        return items.compactMap { item in
+        let todos: [RemoteTodo] = items.compactMap { item in
             guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
             return RemoteTodo(id: id, title: title, parentID: item["parentId"] as? String)
         }
+        return Listing(todos: todos, isFocus: focus, focusDate: result.structured["focusDate"] as? String)
     }
 
     func addTodo(_ title: String) async throws {

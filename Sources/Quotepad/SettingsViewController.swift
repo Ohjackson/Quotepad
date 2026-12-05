@@ -69,6 +69,9 @@ final class SettingsViewController: NSViewController {
     private let serverField = NSTextField(string: "")
     private lazy var connectButton = smallButton("연결", #selector(connectOrDisconnect))
     private let connectionStatus = NSTextField(wrappingLabelWithString: "")
+    private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// Shown only for a server whose list_todos takes `focus`.
+    private var listRow: NSGridRow?
 
     override func loadView() {
         wireControls()
@@ -105,6 +108,8 @@ final class SettingsViewController: NSViewController {
         header("연결 (MCP 서버)")
         row("서버 주소", hStack([serverField, connectButton], spacing: 6))
         row(connectionStatus)
+        let listRowIndex = rows.count
+        row("할 일 목록", listPopup)
         header("동작")
         row("열릴 위치", positionPopup)
         row(hideCheckbox)
@@ -118,6 +123,7 @@ final class SettingsViewController: NSViewController {
         for index in 0..<grid.numberOfRows {
             grid.row(at: index).yPlacement = .center
         }
+        listRow = grid.row(at: listRowIndex)
         for index in headerRows {
             let headerRow = grid.row(at: index)
             headerRow.mergeCells(in: NSRange(location: 0, length: 2))
@@ -220,6 +226,9 @@ final class SettingsViewController: NSViewController {
         connectionStatus.font = .systemFont(ofSize: 11)
         connectionStatus.textColor = .secondaryLabelColor
         connectionStatus.preferredMaxLayoutWidth = 250
+        listPopup.addItems(withTitles: ["오늘 포커스", "메인 목록"])
+        listPopup.target = self
+        listPopup.action = #selector(listChanged)
         NotificationCenter.default.addObserver(self, selector: #selector(connectionChanged),
                                                name: TodoService.didChange, object: nil)
         reloadConnection()
@@ -254,6 +263,8 @@ final class SettingsViewController: NSViewController {
             }
         }
         connectionStatus.stringValue = status
+        listRow?.isHidden = !(service.supportsTodos && service.supports(.focus))
+        listPopup.selectItem(at: Settings.shared.todoListFocus ? 0 : 1)
         if isViewLoaded, let stack = view as? NSStackView { // the status can wrap to more lines
             stack.layoutSubtreeIfNeeded()
             preferredContentSize = stack.fittingSize
@@ -317,6 +328,10 @@ final class SettingsViewController: NSViewController {
         if settings.codeShortcuts != codeShortcutsField.stringValue { settings.codeShortcuts = codeShortcutsField.stringValue }
         if settings.snippetShortcuts != snippetShortcutsField.stringValue { settings.snippetShortcuts = snippetShortcutsField.stringValue }
         if settings.commandShortcuts != commandShortcutsField.stringValue { settings.commandShortcuts = commandShortcutsField.stringValue }
+    }
+
+    @objc private func listChanged() {
+        Settings.shared.todoListFocus = listPopup.indexOfSelectedItem == 0
     }
 
     @objc private func numberingChanged() {

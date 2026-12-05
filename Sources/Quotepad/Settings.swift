@@ -134,6 +134,7 @@ final class Settings {
         static let mcpServerName = "mcpServerName"
         static let mcpSupportsTodos = "mcpSupportsTodos"
         static let mcpTodoOptions = "mcpTodoOptions"
+        static let todoListFocus = "todoListFocus"
         static let resettable = [theme, tint, opacity, fontSize, editorFont, listNumbering, codeShortcuts, snippetShortcuts, commandShortcuts, spellCheck, hideOnFocusLoss, openPosition, showMenuBarIcon]
     }
 
@@ -265,6 +266,12 @@ final class Settings {
     var mcpTodoOptions: [String] {
         get { defaults.stringArray(forKey: Key.mcpTodoOptions) ?? [] }
         set { defaults.set(newValue, forKey: Key.mcpTodoOptions) }
+    }
+
+    /// The todo tab lists today's focus (when the server can) instead of the whole main list.
+    var todoListFocus: Bool {
+        get { defaults.object(forKey: Key.todoListFocus) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.todoListFocus); changed() }
     }
 
     func resetToDefaults() {

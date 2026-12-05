@@ -165,6 +165,14 @@ final class TodoSheetTests: XCTestCase {
         XCTAssertEqual(TodoService.options(in: ["list_todos": ["properties": ["includeBacklog": [:]]]]), [])
     }
 
+    @MainActor
+    func testDayKeyIsTheLocalDate() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
+        let date = ISO8601DateFormatter().date(from: "2026-12-02T16:30:00Z")! // 01:30 on Dec 3 in Seoul
+        XCTAssertEqual(TodoEditorView.dayKey(date, calendar: calendar), "2026-12-03")
+    }
+
     func testParse() {
         XCTAssertEqual(TodoSheet.parse("\t- [X] Outline").checked, true)
         XCTAssertEqual(TodoSheet.parse("- [ ]").title, "")

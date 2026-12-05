@@ -178,6 +178,10 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
     private var reloadGeneration = 0
     /// A list arrived mid-composition; shown once the composition ends.
     private var pendingRender = false
+    /// Whether `todos` is today's focus list (nil before the first list).
+    private var listedFocus: Bool?
+    /// Why the focus list is empty, for the footer.
+    private var focusNote: String?
 
     /// Top-level todos only, so a todo with steps counts once.
     var openCount: Int {
@@ -230,6 +234,18 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         restyle()
     }
 
+    /// The look changed, or the choice between today's focus and the whole list.
+    func settingsChanged() {
+        applyFont()
+        if let listedFocus, listedFocus != TodoService.shared.listsFocus, !isHidden { reload() }
+    }
+
+    /// The device's local day, as the app keys its focus list (yyyy-MM-dd).
+    static func dayKey(_ date: Date = Date(), calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
     // MARK: - Loading
 
     func reload() {
@@ -246,11 +262,20 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         updateFooter()
         Task { [weak self] in
             do {
-                let todos = try await TodoService.shared.listTodos()
+                let listing = try await TodoService.shared.listTodos()
                 guard let self, generation == self.reloadGeneration else { return }
                 self.loading = false
                 self.loadError = nil
-                self.todos = todos
+                self.listedFocus = listing.isFocus
+                self.focusNote = nil
+                if listing.isFocus && listing.focusDate != Self.dayKey() {
+                    // The server's list is from another day: the app hasn't picked today's yet.
+                    self.todos = []
+                    self.focusNote = "오늘 포커스를 아직 고르지 않았어요"
+                } else {
+                    self.todos = listing.todos
+                    if listing.isFocus && listing.todos.isEmpty { self.focusNote = "오늘 포커스가 비어 있어요" }
+                }
                 self.render()
             } catch {
                 guard let self, generation == self.reloadGeneration else { return }
@@ -517,6 +542,10 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         if draft.added.contains(where: { $0.parentID != nil }) && !TodoService.shared.supports(.parentID) {
             parts.append("기존 할 일 아래 줄은 따로 추가돼요")
         }
+        if listedFocus == true && draft.added.contains(where: { $0.parentID == nil }) {
+            parts.append("새 할 일은 메인 목록에 들어가요")
+        }
+        if let focusNote, draft.isEmpty, !sending { parts = [focusNote] }
         if let loadError, !sending { parts.insert("⚠︎ " + loadError, at: 0) }
         footer.stringValue = parts.joined(separator: " · ")
         footer.textColor = draft.isEmpty ? .secondaryLabelColor : .labelColor
