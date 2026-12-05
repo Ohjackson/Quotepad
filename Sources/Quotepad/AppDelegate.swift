@@ -113,6 +113,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         installTerminationHooks()
     }
 
+    /// Opening the app again (Finder, Spotlight) shows the panel: the way back when the menu bar icon is hidden.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showOverlay()
+        return false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         flushNow()
     }
@@ -207,6 +213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         menu.addItem(NSMenuItem(title: "설정… (⌘,)", action: #selector(openSettings), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "로그인 시 자동 실행", action: #selector(toggleLaunchAtLogin), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "메뉴 막대 아이콘 숨기기", action: #selector(hideMenuBarIcon), keyEquivalent: ""))
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "종료", action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
@@ -224,10 +231,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         }
     }
 
+    @objc func hideMenuBarIcon() {
+        let alert = NSAlert()
+        alert.messageText = "메뉴 막대 아이콘을 숨길까요?"
+        alert.informativeText = "⌘'로 메모를 열고 설정(⌘,)의 \"메뉴 막대 아이콘 보기\"를 켜면 다시 나타나요."
+        alert.addButton(withTitle: "숨기기")
+        alert.addButton(withTitle: "취소")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            Settings.shared.showMenuBarIcon = false
+        }
+    }
+
     // MARK: - Settings
 
     func applySettings() {
         let settings = Settings.shared
+        statusItem.isVisible = settings.showMenuBarIcon
         panel.appearance = settings.theme.appearance
         tintView.color = settings.tint.color
         // Fade only the background layers so text stays fully opaque.

@@ -126,8 +126,9 @@ final class Settings {
         static let spellCheck = "spellCheck"
         static let hideOnFocusLoss = "hideOnFocusLoss"
         static let openPosition = "openPosition"
+        static let showMenuBarIcon = "showMenuBarIcon"
         static let lastFrame = "lastFrame"
-        static let resettable = [theme, tint, opacity, fontSize, editorFont, listNumbering, codeShortcuts, snippetShortcuts, commandShortcuts, spellCheck, hideOnFocusLoss, openPosition]
+        static let resettable = [theme, tint, opacity, fontSize, editorFont, listNumbering, codeShortcuts, snippetShortcuts, commandShortcuts, spellCheck, hideOnFocusLoss, openPosition, showMenuBarIcon]
     }
 
     static let fontSizeRange: ClosedRange<Double> = 11...24
@@ -147,6 +148,7 @@ final class Settings {
             Key.spellCheck: false,
             Key.hideOnFocusLoss: true,
             Key.openPosition: OpenPosition.topCenter.rawValue,
+            Key.showMenuBarIcon: true,
         ])
     }
 
@@ -217,6 +219,12 @@ final class Settings {
     var openPosition: OpenPosition {
         get { OpenPosition(rawValue: defaults.integer(forKey: Key.openPosition)) ?? .topCenter }
         set { defaults.set(newValue.rawValue, forKey: Key.openPosition); changed() }
+    }
+
+    /// When off, the panel is still reachable with ⌘' and by opening the app again.
+    var showMenuBarIcon: Bool {
+        get { defaults.bool(forKey: Key.showMenuBarIcon) }
+        set { defaults.set(newValue, forKey: Key.showMenuBarIcon); changed() }
     }
 
     /// Panel frame from the last move/resize. Size is always restored; origin only for `.lastPosition`.

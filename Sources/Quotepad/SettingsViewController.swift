@@ -65,6 +65,7 @@ final class SettingsViewController: NSViewController {
     private let hideCheckbox = NSButton(checkboxWithTitle: "다른 곳을 클릭하면 숨기기", target: nil, action: nil)
     private let positionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let loginCheckbox = NSButton(checkboxWithTitle: "로그인 시 자동 실행", target: nil, action: nil)
+    private let menuBarIconCheckbox = NSButton(checkboxWithTitle: "메뉴 막대 아이콘 보기", target: nil, action: nil)
 
     override func loadView() {
         wireControls()
@@ -102,6 +103,7 @@ final class SettingsViewController: NSViewController {
         row("열릴 위치", positionPopup)
         row(hideCheckbox)
         row(loginCheckbox)
+        row(menuBarIconCheckbox)
 
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 9
@@ -201,6 +203,9 @@ final class SettingsViewController: NSViewController {
         hideCheckbox.action = #selector(hideChanged)
         loginCheckbox.target = self
         loginCheckbox.action = #selector(loginChanged)
+        menuBarIconCheckbox.target = self
+        menuBarIconCheckbox.action = #selector(menuBarIconChanged)
+        menuBarIconCheckbox.toolTip = "끄면 ⌘' 또는 앱을 다시 열어 메모를 띄울 수 있어요"
     }
 
     private func reloadControls() {
@@ -222,6 +227,7 @@ final class SettingsViewController: NSViewController {
         loginCheckbox.isEnabled = LoginItem.isAvailable
         loginCheckbox.state = LoginItem.isEnabled ? .on : .off
         loginCheckbox.toolTip = LoginItem.isAvailable ? nil : ".app으로 설치한 경우에만 사용할 수 있어요"
+        menuBarIconCheckbox.state = settings.showMenuBarIcon ? .on : .off
     }
 
     // MARK: - Actions
@@ -271,6 +277,10 @@ final class SettingsViewController: NSViewController {
             showAlert("로그인 항목 설정에 실패했어요", message)
         }
         reloadControls()
+    }
+
+    @objc private func menuBarIconChanged() {
+        settings.showMenuBarIcon = menuBarIconCheckbox.state == .on
     }
 
     @objc private func openDataFolder() {
