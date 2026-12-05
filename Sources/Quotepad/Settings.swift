@@ -133,6 +133,7 @@ final class Settings {
         static let mcpServerTitle = "mcpServerTitle"
         static let mcpServerName = "mcpServerName"
         static let mcpSupportsTodos = "mcpSupportsTodos"
+        static let mcpTodoOptions = "mcpTodoOptions"
         static let resettable = [theme, tint, opacity, fontSize, editorFont, listNumbering, codeShortcuts, snippetShortcuts, commandShortcuts, spellCheck, hideOnFocusLoss, openPosition, showMenuBarIcon]
     }
 
@@ -258,6 +259,12 @@ final class Settings {
     var mcpSupportsTodos: Bool {
         get { defaults.bool(forKey: Key.mcpSupportsTodos) }
         set { defaults.set(newValue, forKey: Key.mcpSupportsTodos) }
+    }
+
+    /// The todo convention's optional arguments the server takes (`TodoService.Option` raw values).
+    var mcpTodoOptions: [String] {
+        get { defaults.stringArray(forKey: Key.mcpTodoOptions) ?? [] }
+        set { defaults.set(newValue, forKey: Key.mcpTodoOptions) }
     }
 
     func resetToDefaults() {

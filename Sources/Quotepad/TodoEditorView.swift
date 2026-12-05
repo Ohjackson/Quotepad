@@ -57,7 +57,8 @@ enum TodoSheet {
     /// Checked lines of server todos are to be completed; filled, unchecked lines typed here are to be added,
     /// the ones indented under a new line as its steps.
     static func draft(from lines: [Line]) -> TodoDraft {
-        enum Owner { case server(String), new(Int) }
+        // A server line's root is the top-level todo it belongs to: new steps go under that one.
+        enum Owner { case server(id: String, root: String), new(Int) }
         var draft = TodoDraft()
         var ancestors: [(depth: Int, owner: Owner)] = []
         for line in lines {
@@ -66,15 +67,17 @@ enum TodoSheet {
             while let last = ancestors.last, last.depth >= depth { ancestors.removeLast() }
             if let id = line.id {
                 if item.checked && !draft.done.contains(id) { draft.done.append(id) }
-                ancestors.append((depth, .server(id)))
+                var root = id
+                if case .server(_, let parentRoot)? = ancestors.last?.owner { root = parentRoot }
+                ancestors.append((depth, .server(id: id, root: root)))
                 continue
             }
             guard !item.checked, !item.title.isEmpty else { continue }
             switch ancestors.last?.owner {
             case .new(let index)?:
                 draft.added[index].children.append(item.title) // steps go one level deep
-            case .server(let id)?:
-                draft.added.append(NewTodo(title: item.title, parentID: id))
+            case .server(_, let root)?:
+                draft.added.append(NewTodo(title: item.title, parentID: root))
             case nil:
                 draft.added.append(NewTodo(title: item.title))
             }
@@ -266,6 +269,9 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         if let todos {
             let ids = Set(todos.map(\.id))
             draft.done = draft.done.filter(ids.contains) // done elsewhere meanwhile
+            for index in draft.added.indices where draft.added[index].parentID.map({ !ids.contains($0) }) ?? false {
+                draft.added[index].parentID = nil // its todo is gone: added on its own
+            }
             saveDraft()
         }
         let text = storage.string as NSString
@@ -508,7 +514,9 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             parts.append("체크하거나 새 줄을 쓰고 ⌘↩로 보내요")
         }
         if editedTitles > 0 { parts.append("제목 수정은 보내지 않아요") }
-        if draft.added.contains(where: { $0.parentID != nil }) { parts.append("기존 할 일 아래 줄은 따로 추가돼요") }
+        if draft.added.contains(where: { $0.parentID != nil }) && !TodoService.shared.supports(.parentID) {
+            parts.append("기존 할 일 아래 줄은 따로 추가돼요")
+        }
         if let loadError, !sending { parts.insert("⚠︎ " + loadError, at: 0) }
         footer.stringValue = parts.joined(separator: " · ")
         footer.textColor = draft.isEmpty ? .secondaryLabelColor : .labelColor
