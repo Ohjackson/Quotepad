@@ -29,7 +29,7 @@ Open an [issue](https://github.com/Ohjackson/Quotepad/issues/new/choose) using o
 - **Keep it small.** Quotepad is a scratchpad, not a notes database. Open an issue before starting large features so we can agree on the approach.
 - **Never lose notes.** Changes to saving or the on-disk format (`tabs.json`, Markdown fences for code boxes) must stay backward compatible and crash-safe; see `DurableStore.swift`.
 - **Input sources.** Shortcuts are matched by key code so they work with non-Latin keyboards such as Korean. Keep new shortcuts key-code based, and check they don't collide with standard text-editing bindings (`/System/Library/Frameworks/AppKit.framework/Resources/StandardKeyBinding.dict`).
-- **UI text.** The interface is currently Korean. Localization (for example, moving strings to `Localizable.strings`) is a very welcome contribution.
+- **UI text.** Write interface text in English with `String(localized:)` and add the Korean line to `Resources/ko.lproj/Localizable.strings`. To add a language, add `Resources/<code>.lproj/Localizable.strings` and list the code under `CFBundleLocalizations` in `scripts/build-app.sh`.
 - **Icon.** Edit `scripts/make-icon.swift` and run `swift scripts/make-icon.swift` rather than editing the generated files.
 
 ## License
