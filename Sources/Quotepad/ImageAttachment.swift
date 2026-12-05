@@ -47,7 +47,7 @@ final class ImageAttachment: NSTextAttachment {
         self.fileName = fileName
         self.width = width
         picture = NSImage(contentsOf: imagesDir.appendingPathComponent(fileName))
-            ?? NSImage(systemSymbolName: "photo", accessibilityDescription: "사진 없음")
+            ?? NSImage(systemSymbolName: "photo", accessibilityDescription: String(localized: "Missing picture"))
         super.init(data: nil, ofType: nil)
         allowsTextAttachmentView = true
         image = NSImage(size: NSSize(width: 1, height: 1))
@@ -111,7 +111,7 @@ final class ImageBlockView: NSView {
         self.attachment = attachment
         super.init(frame: .zero)
         setAccessibilityRole(.image)
-        setAccessibilityLabel("사진")
+        setAccessibilityLabel(String(localized: "Picture"))
     }
     required init?(coder: NSCoder) { fatalError() }
 

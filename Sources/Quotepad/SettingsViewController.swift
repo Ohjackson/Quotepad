@@ -61,13 +61,13 @@ final class SettingsViewController: NSViewController {
     private let codeShortcutsField = NSTextField(string: "")
     private let snippetShortcutsField = NSTextField(string: "")
     private let commandShortcutsField = NSTextField(string: "")
-    private let spellCheckbox = NSButton(checkboxWithTitle: "맞춤법 검사", target: nil, action: nil)
-    private let hideCheckbox = NSButton(checkboxWithTitle: "다른 곳을 클릭하면 숨기기", target: nil, action: nil)
+    private let spellCheckbox = NSButton(checkboxWithTitle: String(localized: "Check spelling"), target: nil, action: nil)
+    private let hideCheckbox = NSButton(checkboxWithTitle: String(localized: "Hide when clicking elsewhere"), target: nil, action: nil)
     private let positionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
-    private let loginCheckbox = NSButton(checkboxWithTitle: "로그인 시 자동 실행", target: nil, action: nil)
-    private let menuBarIconCheckbox = NSButton(checkboxWithTitle: "메뉴 막대 아이콘 보기", target: nil, action: nil)
+    private let loginCheckbox = NSButton(checkboxWithTitle: String(localized: "Open at Login"), target: nil, action: nil)
+    private let menuBarIconCheckbox = NSButton(checkboxWithTitle: String(localized: "Show menu bar icon"), target: nil, action: nil)
     private let serverField = NSTextField(string: "")
-    private lazy var connectButton = smallButton("연결", #selector(connectOrDisconnect))
+    private lazy var connectButton = smallButton(String(localized: "Connect"), #selector(connectOrDisconnect))
     private let connectionStatus = NSTextField(wrappingLabelWithString: "")
     private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Shown only for a server whose list_todos takes `focus`.
@@ -92,26 +92,26 @@ final class SettingsViewController: NSViewController {
             rows.append([NSGridCell.emptyContentView, control])
         }
 
-        header("모양")
-        row("테마", themeControl)
-        row("배경색", hStack(swatches, spacing: 2))
-        row("배경 투명도", hStack([opacitySlider, opacityLabel], spacing: 8))
-        header("편집기")
-        row("글자 크기", hStack([fontSizeSlider, fontSizeLabel], spacing: 8))
-        row("글꼴", fontPopup)
-        row("하위 번호", numberingPopup)
+        header(String(localized: "Appearance"))
+        row(String(localized: "Theme"), themeControl)
+        row(String(localized: "Background"), hStack(swatches, spacing: 2))
+        row(String(localized: "Opacity"), hStack([opacitySlider, opacityLabel], spacing: 8))
+        header(String(localized: "Editor"))
+        row(String(localized: "Text size"), hStack([fontSizeSlider, fontSizeLabel], spacing: 8))
+        row(String(localized: "Font"), fontPopup)
+        row(String(localized: "Nested numbers"), numberingPopup)
         row(spellCheckbox)
-        header("단축어 (쉼표로 여러 개)")
-        row("코드 블록", codeShortcutsField)
-        row("복사 박스", snippetShortcutsField)
-        row("실행 박스", commandShortcutsField)
-        header("연결 (MCP 서버)")
-        row("서버 주소", hStack([serverField, connectButton], spacing: 6))
+        header(String(localized: "Shortcuts (comma-separated)"))
+        row(String(localized: "Code block"), codeShortcutsField)
+        row(String(localized: "Copy box"), snippetShortcutsField)
+        row(String(localized: "Run box"), commandShortcutsField)
+        header(String(localized: "Connection (MCP server)"))
+        row(String(localized: "Server URL"), hStack([serverField, connectButton], spacing: 6))
         row(connectionStatus)
         let listRowIndex = rows.count
-        row("할 일 목록", listPopup)
-        header("동작")
-        row("열릴 위치", positionPopup)
+        row(String(localized: "Todo list"), listPopup)
+        header(String(localized: "Behavior"))
+        row(String(localized: "Opens at"), positionPopup)
         row(hideCheckbox)
         row(loginCheckbox)
         row(menuBarIconCheckbox)
@@ -132,12 +132,12 @@ final class SettingsViewController: NSViewController {
         }
 
         let shortcuts = NSTextField(wrappingLabelWithString:
-            "⌘' 열기/닫기 · ⌘T 새 탭 · ⌘W 탭 닫기 · ⌃Tab 탭 이동\n/code 코드 블록 · /p 복사 박스 · /t 할 일 보내기 · ⌘↩ 할 일 탭 보내기 · /help 도움말 · ⌘, 설정 · Esc 숨기기")
+            String(localized: "⌘' show/hide · ⌘T new tab · ⌘W close tab · ⌃Tab switch tabs\n/code code block · /p copy box · /t send a todo · ⌘↩ send the todo tab · /help help · ⌘, settings · Esc hide"))
         shortcuts.font = .systemFont(ofSize: 11)
         shortcuts.textColor = .tertiaryLabelColor
 
-        let openFolder = smallButton("데이터 폴더 열기", #selector(openDataFolder))
-        let reset = smallButton("기본값으로 되돌리기", #selector(resetDefaults))
+        let openFolder = smallButton(String(localized: "Open Data Folder"), #selector(openDataFolder))
+        let reset = smallButton(String(localized: "Restore Defaults"), #selector(resetDefaults))
         let buttons = hStack([openFolder, reset], spacing: 8)
 
         let divider = NSBox()
@@ -190,8 +190,8 @@ final class SettingsViewController: NSViewController {
         fontPopup.target = self
         fontPopup.action = #selector(fontChanged)
 
-        for (field, placeholder) in [(codeShortcutsField, "/code 외에 추가, 예: /cb"), (snippetShortcutsField, "/p 외에 추가, 예: /복사"),
-                                     (commandShortcutsField, "/c 외에 추가, 예: /run")] {
+        for (field, placeholder) in [(codeShortcutsField, String(localized: "Besides /code, e.g. /cb")), (snippetShortcutsField, String(localized: "Besides /p, e.g. /copy")),
+                                     (commandShortcutsField, String(localized: "Besides /c, e.g. /run"))] {
             field.placeholderString = placeholder
             field.controlSize = .small
             field.font = .systemFont(ofSize: 12)
@@ -217,7 +217,7 @@ final class SettingsViewController: NSViewController {
         loginCheckbox.action = #selector(loginChanged)
         menuBarIconCheckbox.target = self
         menuBarIconCheckbox.action = #selector(menuBarIconChanged)
-        menuBarIconCheckbox.toolTip = "끄면 ⌘' 또는 앱을 다시 열어 메모를 띄울 수 있어요"
+        menuBarIconCheckbox.toolTip = String(localized: "When off, press ⌘' or open the app again to show your notes")
 
         serverField.placeholderString = "https://example.com/mcp"
         serverField.controlSize = .small
@@ -226,7 +226,7 @@ final class SettingsViewController: NSViewController {
         connectionStatus.font = .systemFont(ofSize: 11)
         connectionStatus.textColor = .secondaryLabelColor
         connectionStatus.preferredMaxLayoutWidth = 250
-        listPopup.addItems(withTitles: ["오늘 포커스", "메인 목록"])
+        listPopup.addItems(withTitles: [String(localized: "Today's focus"), String(localized: "Main list")])
         listPopup.target = self
         listPopup.action = #selector(listChanged)
         NotificationCenter.default.addObserver(self, selector: #selector(connectionChanged),
@@ -243,23 +243,23 @@ final class SettingsViewController: NSViewController {
         let connected = service.serverURL != nil
         if let url = service.serverURL { serverField.stringValue = url }
         serverField.isEditable = !connected && service.state != .connecting
-        connectButton.title = connected ? "연결 해제" : (service.state == .connecting ? "취소" : "연결")
-        let name = service.serverTitle ?? "서버"
+        connectButton.title = connected ? String(localized: "Disconnect") : (service.state == .connecting ? String(localized: "Cancel") : String(localized: "Connect"))
+        let name = service.serverTitle ?? String(localized: "Server")
         let status: String
         switch service.state {
         case .connecting:
-            status = "브라우저에서 로그인을 마쳐 주세요…"
+            status = String(localized: "Finish signing in in your browser…")
         case .needsSignIn:
-            status = "다시 로그인해야 해요. 연결 해제 후 다시 연결해 주세요."
+            status = String(localized: "You need to sign in again. Disconnect, then connect again.")
         case .unavailable(let message):
             status = connected ? "\(name): \(message)" : message
         case .connected, .disconnected:
             if !connected {
-                status = "원격 MCP 서버를 연결하면 할 일 탭과 /t 를 쓸 수 있어요."
+                status = String(localized: "Connect a remote MCP server to use the todo tab and /t.")
             } else if service.supportsTodos {
-                status = "\(name)에 연결됨 · 할 일 탭과 /t 사용 가능"
+                status = String(localized: "Connected to \(name) · the todo tab and /t are ready")
             } else {
-                status = "\(name)에 연결됨 · 할 일 도구(list_todos, add_todo, complete_todo)가 없는 서버예요"
+                status = String(localized: "Connected to \(name) · this server has no todo tools (list_todos, add_todo, complete_todo)")
             }
         }
         connectionStatus.stringValue = status
@@ -299,7 +299,7 @@ final class SettingsViewController: NSViewController {
         positionPopup.selectItem(at: settings.openPosition.rawValue)
         loginCheckbox.isEnabled = LoginItem.isAvailable
         loginCheckbox.state = LoginItem.isEnabled ? .on : .off
-        loginCheckbox.toolTip = LoginItem.isAvailable ? nil : ".app으로 설치한 경우에만 사용할 수 있어요"
+        loginCheckbox.toolTip = LoginItem.isAvailable ? nil : String(localized: "Available only when installed as an .app")
         menuBarIconCheckbox.state = settings.showMenuBarIcon ? .on : .off
         reloadConnection()
     }
@@ -352,7 +352,7 @@ final class SettingsViewController: NSViewController {
 
     @objc private func loginChanged() {
         if let message = LoginItem.setEnabled(loginCheckbox.state == .on) {
-            showAlert("로그인 항목 설정에 실패했어요", message)
+            showAlert(String(localized: "Couldn't change the login item"), message)
         }
         reloadControls()
     }

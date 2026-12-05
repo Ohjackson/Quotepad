@@ -160,7 +160,7 @@ final class TodoService {
         let result = try await call("list_todos", focus ? ["focus": true] : ["includeBacklog": false])
         if result.isError { throw MCPError.rpc(result.text) }
         guard let items = result.structured["todos"] as? [[String: Any]] else {
-            throw MCPError.rpc("서버가 할 일 목록 형식(todos)을 보내지 않았어요")
+            throw MCPError.rpc(String(localized: "The server didn't send a todo list (todos)"))
         }
         let todos: [RemoteTodo] = items.compactMap { item in
             guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
@@ -223,17 +223,17 @@ final class TodoService {
 
     private func add(_ items: [[String: Any]]) async throws {
         let result = try await call("add_todo", ["items": items])
-        if result.isError { throw MCPError.rpc(result.text.isEmpty ? "할 일을 추가하지 못했어요" : result.text) }
+        if result.isError { throw MCPError.rpc(result.text.isEmpty ? String(localized: "Couldn't add the todo") : result.text) }
     }
 
     func completeTodo(id: String) async -> CompletionOutcome {
         do {
             let result = try await call("complete_todo", ["itemId": id])
             switch (result.isError, result.structured["status"] as? String) {
-            case (_, "already_done"): return .stale("이미 완료된 할 일이에요")
+            case (_, "already_done"): return .stale(String(localized: "That todo is already done"))
             case (false, _): return .completed
-            case (true, "not_found"), (true, "conflict"): return .stale("다른 기기에서 바뀌어서 목록을 새로 불러왔어요")
-            default: return .failed(result.text.isEmpty ? "완료하지 못했어요" : result.text)
+            case (true, "not_found"), (true, "conflict"): return .stale(String(localized: "It changed on another device, so the list was reloaded"))
+            default: return .failed(result.text.isEmpty ? String(localized: "Couldn't complete it") : result.text)
             }
         } catch {
             return .failed(error.localizedDescription)
@@ -244,7 +244,7 @@ final class TodoService {
     static func message(for error: Error) -> String {
         if let urlError = error as? URLError,
            [.notConnectedToInternet, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost, .timedOut].contains(urlError.code) {
-            return "서버에 연결할 수 없어요 (오프라인?)"
+            return String(localized: "Can't reach the server (offline?)")
         }
         return error.localizedDescription
     }

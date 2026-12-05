@@ -110,7 +110,7 @@ final class TabItemView: NSView {
     private static let pinnedInset: CGFloat = 10
 
     private let titleLabel = NSTextField(labelWithString: "")
-    private let closeButton = IconButton(symbolName: "xmark", pointSize: 8.5, weight: .bold, cornerRadius: 4, label: "탭 닫기")
+    private let closeButton = IconButton(symbolName: "xmark", pointSize: 8.5, weight: .bold, cornerRadius: 4, label: String(localized: "Close tab"))
     private var hovered = false { didSet { refresh() } }
 
     init() {
@@ -281,7 +281,7 @@ final class TabBarView: NSView {
 
     /// Shown before the note tabs when set; it can't be closed or moved.
     private var pinnedItem: TabItemView?
-    private let addButton = IconButton(symbolName: "plus", pointSize: 11, weight: .semibold, cornerRadius: 6, label: "새 탭")
+    private let addButton = IconButton(symbolName: "plus", pointSize: 11, weight: .semibold, cornerRadius: 6, label: String(localized: "New tab"))
     private let scrollView = TabScrollView()
     private let strip = NSView()
     private let fadeMask = CAGradientLayer()
@@ -302,7 +302,7 @@ final class TabBarView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        addButton.toolTip = "새 탭 (⌘T)"
+        addButton.toolTip = String(localized: "New Tab (⌘T)")
         addButton.onClick = { [weak self] in self?.onAdd?() }
         addSubview(addButton)
 
