@@ -163,6 +163,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
     var onToast: ((_ title: String, _ detail: String?, _ style: ToastView.Style) -> Void)?
 
     private let scrollView = NSScrollView()
+    private let header = NSTextField(labelWithString: "")
     private let footer = NSTextField(labelWithString: "")
     private let layoutDelegate = MarkdownLayoutDelegate()
     private let undo = UndoManager()
@@ -215,6 +216,11 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         textView.textLayoutManager?.delegate = layoutDelegate
         scrollView.documentView = textView
 
+        header.font = .systemFont(ofSize: 12, weight: .semibold)
+        header.textColor = .secondaryLabelColor
+        header.lineBreakMode = .byTruncatingTail
+        addSubview(header)
+
         footer.font = .systemFont(ofSize: 11)
         footer.textColor = .secondaryLabelColor
         footer.lineBreakMode = .byTruncatingTail
@@ -225,8 +231,11 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
     override func layout() {
         super.layout()
         let footerHeight: CGFloat = 22
+        let headerHeight: CGFloat = 24
+        header.frame = NSRect(x: 10, y: bounds.height - headerHeight + 2, width: max(0, bounds.width - 20), height: 16)
         footer.frame = NSRect(x: 10, y: 4, width: max(0, bounds.width - 20), height: 16)
-        scrollView.frame = NSRect(x: 0, y: footerHeight, width: bounds.width, height: max(0, bounds.height - footerHeight))
+        scrollView.frame = NSRect(x: 0, y: footerHeight, width: bounds.width,
+                                  height: max(0, bounds.height - footerHeight - headerHeight))
     }
 
     func applyFont() {
@@ -524,7 +533,21 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             at: textView.selectedRange().location, in: textView.string as NSString, base: baseAttributes())
     }
 
+    /// What the list is: today's focus (with the date) or every open todo.
+    static func headerText(focus: Bool, date: Date = Date()) -> String {
+        guard focus else { return "All Todos" }
+        return "Today Focus · " + headerDate.string(from: date)
+    }
+
+    /// The day in the user's own language and order (e.g. 12월 5일 토요일, Saturday, December 5).
+    private static let headerDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("MMMMdEEEE")
+        return formatter
+    }()
+
     private func updateFooter() {
+        header.stringValue = Self.headerText(focus: listedFocus ?? TodoService.shared.listsFocus)
         var parts: [String] = []
         if sending {
             parts.append("보내는 중…")
