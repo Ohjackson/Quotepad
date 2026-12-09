@@ -1071,6 +1071,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         case [.command, .option]:
             if key == kVK_RightArrow { selectRelativeTab(1); return true }
             if key == kVK_LeftArrow { selectRelativeTab(-1); return true }
+        // ⌥← ⌥→ switch tabs instead of jumping a word; ⌥⇧← ⌥⇧→ still select by word.
+        case .option where focusedText?.hasMarkedText() != true:
+            if key == kVK_RightArrow { selectRelativeTab(1); return true }
+            if key == kVK_LeftArrow { selectRelativeTab(-1); return true }
         case .control:
             if key == kVK_Tab { selectRelativeTab(1); return true }
         case [.control, .shift]:

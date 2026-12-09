@@ -29,7 +29,7 @@ final class HelpViewController: NSViewController {
             ("⌘'", String(localized: "Show / hide")),
             ("⌘T  ⌘W", String(localized: "New tab · close tab")),
             ("⌃Tab  ⌘⇧]", String(localized: "Next tab")),
-            ("⌥⌘←  ⌥⌘→", String(localized: "Previous · next tab")),
+            ("⌥←  ⌥→", String(localized: "Previous · next tab")),
             ("⌘C  ⌘⇧C", String(localized: "Copy (a picture as its path) · copy with pictures (Notion)")),
             (String(localized: "Trackpad pinch"), String(localized: "Text size (spread to enlarge)")),
             ("⌘,", String(localized: "Settings")),
