@@ -1154,9 +1154,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         refreshTabBar()
     }
 
+    /// Steps through the tabs in bar order, wrapping around; the pinned todo tab, when shown, comes first.
     func selectRelativeTab(_ delta: Int) {
-        guard tabs.count > 1 else { return }
-        selectTab((selectedIndex + delta + tabs.count) % tabs.count)
+        let pinned = TodoService.shared.supportsTodos ? 1 : 0
+        let count = tabs.count + pinned
+        guard count > 1 else { return }
+        let current = showingTodos ? 0 : selectedIndex + pinned
+        let next = ((current + delta) % count + count) % count
+        if next < pinned {
+            selectTodos()
+        } else {
+            selectTab(next - pinned)
+        }
     }
 
     @objc func addTabAction() {
