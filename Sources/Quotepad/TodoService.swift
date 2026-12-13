@@ -80,6 +80,8 @@ final class TodoService {
         case focus
         /// `add_todo` items with `parentId`: a step of an existing top-level todo.
         case parentID = "parentId"
+        /// `add_todo` items with `focus` (and `now`): the new todo also goes in today's focus.
+        case addToFocus = "add_todo.focus"
     }
 
     func supports(_ option: Option) -> Bool { Settings.shared.mcpTodoOptions.contains(option.rawValue) }
@@ -95,6 +97,7 @@ final class TodoService {
         if properties(schemas["list_todos"])["focus"] != nil { options.append(.focus) }
         let item = (properties(schemas["add_todo"])["items"] as? [String: Any])?["items"]
         if properties(item)["parentId"] != nil { options.append(.parentID) }
+        if properties(item)["focus"] != nil { options.append(.addToFocus) }
         return options
     }
 
@@ -174,14 +177,16 @@ final class TodoService {
     }
 
     /// Sends new todos, their steps as `children`, in batches the convention allows; stops at the first failure.
+    /// With `focus` (and a server that takes it), new top-level todos also go in today's focus.
     /// Returns how many of `items` went out whole, and the error if any.
-    func addTodos(_ items: [NewTodo]) async -> (sent: Int, error: Error?) {
+    func addTodos(_ items: [NewTodo], focus: Bool = false) async -> (sent: Int, error: Error?) {
         var sent = 0
         var batch: [[String: Any]] = []
         var batchItems = 0
         let underParent = supports(.parentID)
+        let toFocus = focus && supports(.addToFocus)
         for item in items {
-            let pieces = Self.payload(for: item, underParent: underParent)
+            let pieces = Self.payload(for: item, underParent: underParent, focus: toFocus)
             if !batch.isEmpty && batch.count + pieces.count > Self.addBatchSize {
                 do { try await add(batch) } catch { return (sent, error) }
                 sent += batchItems
@@ -211,19 +216,31 @@ final class TodoService {
     /// One `add_todo` item with its steps; steps past the limit go in as todos of their own.
     /// Typed under an existing todo (and the server takes `parentId`), it and its own steps all become
     /// steps of that todo: steps are one level deep.
-    static func payload(for item: NewTodo, underParent: Bool) -> [[String: Any]] {
+    /// With `focus`, the todo itself (not a step) also goes in today's focus.
+    static func payload(for item: NewTodo, underParent: Bool, focus: Bool = false) -> [[String: Any]] {
         if underParent, let parent = item.parentID {
             return ([item.title] + item.children).map { ["title": $0, "parentId": parent] }
         }
         var first: [String: Any] = ["title": item.title]
+        if focus { first["focus"] = true }
         let children = item.children.prefix(maxChildren).map { ["title": $0] }
         if !children.isEmpty { first["children"] = Array(children) }
         return [first] + item.children.dropFirst(maxChildren).map { ["title": $0] }
     }
 
     private func add(_ items: [[String: Any]]) async throws {
-        let result = try await call("add_todo", ["items": items])
+        var arguments: [String: Any] = ["items": items]
+        // The server picks "today" from the user's own clock and offset.
+        if items.contains(where: { $0["focus"] as? Bool == true }) { arguments["now"] = Self.now() }
+        let result = try await call("add_todo", arguments)
         if result.isError { throw MCPError.rpc(result.text.isEmpty ? String(localized: "Couldn't add the todo") : result.text) }
+    }
+
+    /// The current time in ISO 8601 with the local UTC offset (e.g. 2026-12-05T10:00:00+09:00).
+    static func now(_ date: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = timeZone
+        return formatter.string(from: date)
     }
 
     func completeTodo(id: String) async -> CompletionOutcome {

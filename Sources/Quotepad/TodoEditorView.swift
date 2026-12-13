@@ -368,7 +368,8 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
                     problem = problem ?? message
                 }
             }
-            let (sentItems, error) = await TodoService.shared.addTodos(outgoing.added)
+            // Lines typed in today's focus go in today's focus, so they stay on the list they were typed in.
+            let (sentItems, error) = await TodoService.shared.addTodos(outgoing.added, focus: self?.listedFocus == true)
             let added = outgoing.added.prefix(sentItems).reduce(0) { $0 + 1 + $1.children.count }
             if let error { problem = problem ?? TodoService.message(for: error) }
 
@@ -565,7 +566,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         if draft.added.contains(where: { $0.parentID != nil }) && !TodoService.shared.supports(.parentID) {
             parts.append(String(localized: "Lines under existing todos are added on their own"))
         }
-        if listedFocus == true && draft.added.contains(where: { $0.parentID == nil }) {
+        if listedFocus == true && !TodoService.shared.supports(.addToFocus) && draft.added.contains(where: { $0.parentID == nil }) {
             parts.append(String(localized: "New todos go to the main list"))
         }
         if let focusNote, draft.isEmpty, !sending { parts = [focusNote] }

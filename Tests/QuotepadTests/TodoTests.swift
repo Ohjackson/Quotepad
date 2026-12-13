@@ -146,6 +146,24 @@ final class TodoSheetTests: XCTestCase {
         XCTAssertNil(plain[0]["parentId"])
     }
 
+    @MainActor
+    func testOnlyTheTodoItselfGoesToFocus() {
+        let item = NewTodo(title: "Outline", children: ["Intro"])
+        let payload = TodoService.payload(for: item, underParent: true, focus: true)
+        XCTAssertEqual(payload.count, 1)
+        XCTAssertEqual(payload[0]["focus"] as? Bool, true)
+        XCTAssertNil((payload[0]["children"] as? [[String: Any]])?[0]["focus"])
+        XCTAssertNil(TodoService.payload(for: item, underParent: true)[0]["focus"])
+        let step = NewTodo(title: "Intro", parentID: "a")
+        XCTAssertNil(TodoService.payload(for: step, underParent: true, focus: true)[0]["focus"])
+    }
+
+    @MainActor
+    func testNowCarriesTheLocalOffset() {
+        let date = ISO8601DateFormatter().date(from: "2026-12-02T16:30:00Z")!
+        XCTAssertEqual(TodoService.now(date, timeZone: TimeZone(identifier: "Asia/Seoul")!), "2026-12-03T01:30:00+09:00")
+    }
+
     func testLinesUnderAServerStepGoUnderItsTopLevelTodo() {
         let draft = TodoSheet.draft(from: [
             .init(text: "- [ ] Plan", id: "a"),
@@ -159,9 +177,9 @@ final class TodoSheetTests: XCTestCase {
     func testOptionsComeFromTheToolSchemas() {
         let schemas: [String: [String: Any]] = [
             "list_todos": ["properties": ["includeBacklog": [:], "focus": [:]]],
-            "add_todo": ["properties": ["items": ["items": ["properties": ["title": [:], "parentId": [:]]]]]],
+            "add_todo": ["properties": ["items": ["items": ["properties": ["title": [:], "parentId": [:], "focus": [:]]]]]],
         ]
-        XCTAssertEqual(TodoService.options(in: schemas), [.focus, .parentID])
+        XCTAssertEqual(TodoService.options(in: schemas), [.focus, .parentID, .addToFocus])
         XCTAssertEqual(TodoService.options(in: ["list_todos": ["properties": ["includeBacklog": [:]]]]), [])
     }
 
