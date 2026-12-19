@@ -28,6 +28,7 @@ final class HelpViewController: NSViewController {
         (String(localized: "Keyboard shortcuts"), [
             ("⌘'", String(localized: "Show / hide")),
             ("⌘T  ⌘W", String(localized: "New tab · close tab")),
+            ("⌘⇧P", String(localized: "Pin · unpin tab (or right-click it)")),
             ("⌃Tab  ⌘⇧]", String(localized: "Next tab")),
             ("⌥←  ⌥→", String(localized: "Previous · next tab")),
             ("⌘C  ⌘⇧C", String(localized: "Copy (a picture as its path) · copy with pictures (Notion)")),

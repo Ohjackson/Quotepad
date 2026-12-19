@@ -85,6 +85,10 @@
 "Nested numbers" = "하위 번호";
 "New Note" = "새 메모";
 "New Tab (⌘T)" = "새 탭 (⌘T)";
+"Pin Tab" = "탭 고정";
+"Unpin Tab" = "고정 해제";
+"%@, pinned" = "%@, 고정됨";
+"Pin · unpin tab (or right-click it)" = "탭 고정 · 해제 (탭 우클릭도 가능)";
 "New tab" = "새 탭";
 "New tab · close tab" = "새 탭 · 탭 닫기";
 "New todos go to the main list" = "새 할 일은 메인 목록에 들어가요";

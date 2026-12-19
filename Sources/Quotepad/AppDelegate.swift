@@ -6,6 +6,10 @@ import Carbon.HIToolbox
 struct NoteTab: Codable {
     var id: String
     var text: String
+    /// Pinned tabs come first and can't be closed. Optional: notes saved before pinning don't have it.
+    var pinned: Bool?
+
+    var isPinned: Bool { pinned ?? false }
 }
 
 struct TabsState: Codable {
@@ -535,6 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         tabBar = TabBarView(frame: .zero)
         tabBar.onSelect = { [weak self] in self?.selectTab($0) }
         tabBar.onClose = { [weak self] in self?.closeTab($0) }
+        tabBar.onTogglePin = { [weak self] in self?.togglePin($0) }
         tabBar.onAdd = { [weak self] in self?.addTabAction() }
         tabBar.onMove = { [weak self] in self?.moveTab(from: $0, to: $1) }
         tabBar.onSelectPinned = { [weak self] in self?.selectTodos() }
@@ -1067,6 +1072,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             }
             if key == kVK_ANSI_RightBracket { selectRelativeTab(1); return true }
             if key == kVK_ANSI_LeftBracket { selectRelativeTab(-1); return true }
+            if key == kVK_ANSI_P {
+                if !showingTodos { togglePin(selectedIndex) } // the note behind the todo tab isn't the one on screen
+                return true
+            }
             if key == kVK_ANSI_C, let note = focusedText as? NoteTextView { note.copyWithPictures(); return true }
         case [.command, .option]:
             if key == kVK_RightArrow { selectRelativeTab(1); return true }
@@ -1114,9 +1123,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         return String(localized: "New Note")
     }
 
-    func refreshTabBar() {
+    func refreshTabBar(move: (from: Int, to: Int)? = nil) {
         tabBar.setPinned(title: todoTabTitle, selected: showingTodos)
-        tabBar.update(titles: tabs.map(tabTitle(for:)), selectedIndex: showingTodos ? -1 : selectedIndex)
+        tabBar.update(titles: tabs.map(tabTitle(for:)), pinned: tabs.map(\.isPinned),
+                      selectedIndex: showingTodos ? -1 : selectedIndex, move: move)
     }
 
     func loadSelectedTabIntoEditor() {
@@ -1143,9 +1153,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         panel.makeFirstResponder(textView)
     }
 
+    /// Pinning moves a tab behind the last pinned one; unpinning makes it the first unpinned tab.
+    func togglePin(_ index: Int) {
+        guard tabs.indices.contains(index) else { return }
+        commitCurrentText()
+        let currentID = tabs[selectedIndex].id
+        var tab = tabs.remove(at: index)
+        tab.pinned = tab.isPinned ? nil : true
+        let target = tabs.filter(\.isPinned).count
+        tabs.insert(tab, at: target)
+        selectedIndex = tabs.firstIndex { $0.id == currentID } ?? 0
+        persistState()
+        refreshTabBar(move: (from: index, to: target))
+    }
+
     /// A tab dragged to a new position; the same tab stays selected.
     func moveTab(from: Int, to: Int) {
-        guard from != to, tabs.indices.contains(from), tabs.indices.contains(to) else { return }
+        guard from != to, tabs.indices.contains(from), tabs.indices.contains(to),
+              tabs[from].isPinned == tabs[to].isPinned else { return }
         commitCurrentText()
         let currentID = tabs[selectedIndex].id
         tabs.insert(tabs.remove(at: from), at: to)
@@ -1181,7 +1206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     func closeTab(_ index: Int) {
-        guard tabs.count > 1, tabs.indices.contains(index) else { return }
+        guard tabs.count > 1, tabs.indices.contains(index), !tabs[index].isPinned else { return }
         commitCurrentText()
         let currentID = tabs[selectedIndex].id
         tabs.remove(at: index)
@@ -1198,7 +1223,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     @objc func closeCurrentTab() {
         if showingTodos {
             selectTab(selectedIndex) // the todo tab can't close: ⌘W goes back to the note
-        } else if tabs.count == 1 {
+        } else if tabs.count == 1 || tabs[selectedIndex].isPinned {
             hideOverlay()
         } else {
             closeTab(selectedIndex)
