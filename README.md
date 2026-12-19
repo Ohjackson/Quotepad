@@ -26,7 +26,7 @@ Some notes don't deserve a Notes.app document: an email address you're about to 
 ## Features
 
 - **Global hotkey.** <kbd>⌘</kbd> <kbd>'</kbd> toggles the panel from any app, on any Space, even over full-screen apps.
-- **Tabs.** Keep several notes side by side. Tab titles come from each note's first line. Drag a tab to reorder it; when there are more tabs than fit, the strip scrolls sideways.
+- **Tabs.** Keep several notes side by side. Tab titles come from each note's first line. Drag a tab to reorder it; when there are more tabs than fit, the strip scrolls sideways. Right-click a tab to pin it: pinned tabs stay at the front and can't be closed by accident.
 - **Markdown as you type.** Headings, bold, italic, strikethrough, inline code, lists, quotes, rules and tables render in place. <kbd>Tab</kbd> and <kbd>⇧</kbd> <kbd>Tab</kbd> nest list items, and nested numbers can read 3.1, a. or 1. (Settings). The marks are hidden but stay in the text, so a note pasted from a chatbot or copied out of Quotepad is still plain Markdown.
 - **Pictures.** Paste a screenshot or an image, or drag one in. Click a picture and drag its side handles to resize it; it keeps its proportions. A picture pasted in a numbered list goes inside the item, and the numbering carries on after it; <kbd>Tab</kbd> also moves a plain line under the item above. Pictures are saved next to your notes in `images/` and the note keeps a Markdown `![](images/…)` line (`![|320](images/…)` once resized). <kbd>⌘</kbd> <kbd>C</kbd> copies text with each picture as its file's full path, ready for an AI prompt (a coding assistant can open the files); a lone picture is copied as the image itself. <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>C</kbd> copies the pictures themselves along with the text, so they paste into apps like Notion.
 - **Copyable boxes.** Type `/p` and press <kbd>Space</kbd> for a one-line box for emails, API keys and shell commands, or `/code` for a multi-line code block that keeps indentation. Code blocks get VS Code-style syntax colors for C, Java, Python, Swift, C++, C#, JavaScript, TypeScript, Kotlin, Go, Rust, SQL, Shell, JSON and YAML. The language is detected as you type (or paste), and you can pick one from the block's header instead. Boxes scroll horizontally and have a one-click copy button. Smart quotes and autocorrect are off inside boxes, so what you copy is exactly what you typed.
@@ -70,7 +70,8 @@ To hide the menu bar icon, turn off **Show menu bar icon** in the gear menu (or 
 | --- | --- |
 | <kbd>⌘</kbd> <kbd>'</kbd> | Show / hide the panel (works everywhere) |
 | <kbd>⌘</kbd> <kbd>T</kbd> | New tab |
-| <kbd>⌘</kbd> <kbd>W</kbd> | Close tab (hides the panel on the last tab) |
+| <kbd>⌘</kbd> <kbd>W</kbd> | Close tab (hides the panel on the last tab or a pinned one) |
+| <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>P</kbd> | Pin / unpin tab |
 | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>[</kbd> / <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>]</kbd> | Previous / next tab |
 | <kbd>⌃</kbd> <kbd>Tab</kbd> / <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>Tab</kbd> | Next / previous tab |
 | <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>←</kbd> / <kbd>⌥</kbd> <kbd>⌘</kbd> <kbd>→</kbd> | Previous / next tab |
@@ -88,7 +89,7 @@ Standard editing shortcuts (<kbd>⌘</kbd> <kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd
 
 Inside a one-line box, <kbd>Return</kbd> or <kbd>↓</kbd> moves to the line below, <kbd>↑</kbd> moves above, and <kbd>Delete</kbd> in an empty box removes it. In a code block, <kbd>Return</kbd> starts a new line with the same indentation, <kbd>Tab</kbd> indents, and <kbd>↑</kbd> on the first line or <kbd>↓</kbd> on the last line leaves the block. Copying a selection that contains boxes puts Markdown fences on the clipboard (```` ``` ```` for one-line boxes, `~~~` plus the language, like `~~~python`, for code blocks), and pasting fenced text creates boxes.
 
-Tabs close for good: there's no trash. Click the **×** on a tab, middle-click it, or press <kbd>⌘</kbd> <kbd>W</kbd>.
+Tabs close for good: there's no trash. Click the **×** on a tab, middle-click it, or press <kbd>⌘</kbd> <kbd>W</kbd>. Pinned tabs have a pin instead of the **×**; click it to unpin.
 
 > [!NOTE]
 > The interface is currently in Korean. Localization pull requests are very welcome.
