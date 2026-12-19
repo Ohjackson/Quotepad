@@ -643,7 +643,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         Settings.shared.lastFrame = panel.frame
     }
 
-    /// Size always comes back; position only when String(localized: "Last position") is chosen and still on a screen.
+    /// Size always comes back; position only when "Last position" is chosen and still on a screen.
     func positionPanelForShow() {
         let settings = Settings.shared
         if let saved = settings.lastFrame {
@@ -750,13 +750,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let line = text.substring(with: NSRange(location: start, length: contentsEnd - start))
         guard let title = TodoCommand.title(in: line) else { return false }
         guard TodoService.shared.supportsTodos else {
-            NSSound.beep()
             if TodoService.shared.serverURL == nil {
                 showToast(String(localized: "No todo server is connected"), detail: String(localized: "⌘, → Connection"), style: .warning)
             } else {
                 showToast(String(localized: "This server doesn't offer todo tools"), style: .warning)
             }
-            return true
+            return false // nothing to send to: Return just starts a new line
         }
 
         // Carry on typing on a new line while it's sent.
