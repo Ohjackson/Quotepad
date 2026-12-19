@@ -417,6 +417,7 @@ final class MCPClient {
     /// Each tool's `inputSchema`, to tell which optional arguments the server takes.
     private(set) var toolSchemas: [String: [String: Any]] = [:]
     private var sessionID: String?
+    private var refreshTask: Task<Void, Error>?
     private var nextID = 1
 
     init(endpoint: URL, credentials: MCPCredentials) {
@@ -477,14 +478,16 @@ final class MCPClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json, text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue(Self.protocolVersion, forHTTPHeaderField: "MCP-Protocol-Version")
-        if let token = credentials.accessToken { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let token = credentials.accessToken
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let sessionID { request.setValue(sessionID, forHTTPHeaderField: "Mcp-Session-Id") }
         request.httpBody = try JSONSerialization.data(withJSONObject: message)
 
         let (data, http) = try await HTTP.data(request)
         if http.statusCode == 401 {
             guard !retried, credentials.refreshToken != nil else { throw MCPError.unauthorized }
-            try await refreshCredentials()
+            // Another call may have refreshed it while this one was on its way.
+            if credentials.accessToken == token { try await refreshCredentials() }
             return try await send(message, retried: true)
         }
         guard (200..<300).contains(http.statusCode) else { throw MCPError.http(http.statusCode) }
@@ -504,9 +507,16 @@ final class MCPClient {
         return reply["result"] as? [String: Any]
     }
 
+    /// Refreshes once for all the calls waiting on it: a refresh token may work only once.
     private func refreshCredentials() async throws {
-        credentials = try await OAuth.refresh(credentials)
-        onCredentialsChange?(credentials)
+        if let refreshTask { return try await refreshTask.value }
+        let task = Task { @MainActor in
+            defer { refreshTask = nil }
+            credentials = try await OAuth.refresh(credentials)
+            onCredentialsChange?(credentials)
+        }
+        refreshTask = task
+        try await task.value
     }
 
     /// The JSON-RPC response with `id` among an SSE body's `data:` events.
