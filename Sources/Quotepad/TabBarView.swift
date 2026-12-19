@@ -85,6 +85,7 @@ final class TabItemView: NSView {
 
     var onSelect: (() -> Void)?
     var onClose: (() -> Void)?
+    var onTogglePin: (() -> Void)?
     /// Pressing, dragging and releasing the tab: the bar moves it to reorder the tabs.
     var onDrag: ((NSEvent, DragPhase) -> Void)?
 
@@ -94,16 +95,24 @@ final class TabItemView: NSView {
         didSet {
             titleLabel.stringValue = title
             toolTip = title
-            setAccessibilityLabel(title)
+            refreshAccessibilityLabel()
         }
     }
     var isSelected = false { didSet { refresh() } }
     /// Being dragged: drawn solid with a shadow, lifted over the tabs it passes.
     var isLifted = false { didSet { needsDisplay = true } }
     var isClosable = true { didSet { refresh() } }
+    /// Pinned: a pin sits where the close button would be, and clicking it unpins the tab.
+    var isPinned = false {
+        didSet {
+            refreshAccessibilityLabel()
+            refresh()
+        }
+    }
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let closeButton = IconButton(symbolName: "xmark", pointSize: 8.5, weight: .bold, cornerRadius: 4, label: "탭 닫기")
+    private let pinButton = IconButton(symbolName: "pin", pointSize: 9, weight: .medium, cornerRadius: 4, label: "고정 해제")
     private var hovered = false { didSet { refresh() } }
 
     init() {
@@ -116,6 +125,8 @@ final class TabItemView: NSView {
         addSubview(titleLabel)
         closeButton.onClick = { [weak self] in self?.onClose?() }
         addSubview(closeButton)
+        pinButton.onClick = { [weak self] in self?.onTogglePin?() }
+        addSubview(pinButton)
         setAccessibilityRole(.radioButton)
         refresh()
     }
@@ -142,9 +153,14 @@ final class TabItemView: NSView {
         titleLabel.font = .systemFont(ofSize: 12, weight: isSelected ? .medium : .regular)
         titleLabel.textColor = isSelected ? .labelColor : .secondaryLabelColor
         closeButton.isHidden = !closeVisible
+        pinButton.isHidden = !isPinned
         setAccessibilitySelected(isSelected)
         needsDisplay = true
         layoutContents()
+    }
+
+    private func refreshAccessibilityLabel() {
+        setAccessibilityLabel(isPinned ? "\(title), 고정됨" : title)
     }
 
     override var wantsUpdateLayer: Bool { true }
@@ -174,8 +190,9 @@ final class TabItemView: NSView {
             width: Self.closeSize,
             height: Self.closeSize
         )
+        pinButton.frame = closeButton.frame
         let compact = bounds.width < Self.compactWidth
-        let left = compact ? (closeVisible ? Self.sideInset : Self.compactInset) : Self.sideInset
+        let left = compact ? (closeVisible || isPinned ? Self.sideInset : Self.compactInset) : Self.sideInset
         let right = compact ? Self.compactInset : Self.sideInset
         // NSTextField labels pad their text by 2pt per side; widen the frame to compensate.
         let labelHeight = titleLabel.intrinsicContentSize.height
@@ -201,6 +218,18 @@ final class TabItemView: NSView {
     }
     override func mouseDragged(with event: NSEvent) { onDrag?(event, .moved) }
     override func mouseUp(with event: NSEvent) { onDrag?(event, .ended) }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        let pin = menu.addItem(withTitle: isPinned ? "고정 해제" : "탭 고정", action: #selector(togglePinFromMenu), keyEquivalent: "p")
+        pin.keyEquivalentModifierMask = [.command, .shift]
+        pin.target = self
+        if isClosable {
+            menu.addItem(withTitle: "탭 닫기", action: #selector(closeFromMenu), keyEquivalent: "w").target = self
+        }
+        return menu
+    }
+    @objc private func togglePinFromMenu() { onTogglePin?() }
+    @objc private func closeFromMenu() { onClose?() }
     override func otherMouseUp(with event: NSEvent) {
         if event.buttonNumber == 2, isClosable { onClose?() } // middle click
     }
@@ -212,7 +241,8 @@ final class TabItemView: NSView {
 /// Safari-style tab strip: left-aligned tabs with "+" right after the last one. When space runs out
 /// the widest tabs shrink first (titles truncate with "…"), down to a still readable width; past that
 /// the strip scrolls sideways, with the clipped edges fading out. The selected tab is scrolled into view.
-/// Tabs are reordered by dragging them; the others slide out of the way.
+/// Tabs are reordered by dragging them; the others slide out of the way. Pinned tabs come first, and
+/// a drag keeps a tab among the pinned or the unpinned ones.
 final class TabBarView: NSView {
     static let tabHeight: CGFloat = 26
     static let spacing: CGFloat = 4
@@ -227,6 +257,7 @@ final class TabBarView: NSView {
 
     var onSelect: ((Int) -> Void)?
     var onClose: ((Int) -> Void)?
+    var onTogglePin: ((Int) -> Void)?
     var onAdd: (() -> Void)?
     /// A tab was dragged from one position to another.
     var onMove: ((Int, Int) -> Void)?
@@ -274,8 +305,13 @@ final class TabBarView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(titles: [String], selectedIndex: Int) {
+    /// `move` is a tab that changed places since the last update: it slides there, as do the ones it passes.
+    func update(titles: [String], pinned: [Bool], selectedIndex: Int, move: (from: Int, to: Int)? = nil) {
         guard drag?.active != true else { return } // the order on screen is mid-change; the drop updates it
+        let oldOrigins = items.map { ($0, $0.frame.origin) }
+        if let move, items.indices.contains(move.from), items.indices.contains(move.to) {
+            items.insert(items.remove(at: move.from), at: move.to)
+        }
         let changed = selectedIndex != self.selectedIndex || titles.count != items.count
         while items.count < titles.count {
             let item = TabItemView()
@@ -289,20 +325,37 @@ final class TabBarView: NSView {
         for (index, item) in items.enumerated() {
             item.title = titles[index]
             item.isSelected = index == selectedIndex
-            item.isClosable = closable
+            item.isPinned = pinned[index]
+            item.isClosable = closable && !pinned[index]
             item.onSelect = { [weak self] in self?.onSelect?(index) }
             item.onClose = { [weak self] in self?.onClose?(index) }
+            item.onTogglePin = { [weak self] in self?.onTogglePin?(index) }
             item.onDrag = { [weak self, weak item] event, phase in
                 if let item { self?.handleDrag(of: item, event: event, phase: phase) }
             }
         }
         self.selectedIndex = selectedIndex
         relayout()
+        if let move, move.from != move.to, window?.isVisible == true {
+            strip.addSubview(items[move.to], positioned: .above, relativeTo: nil) // over the tabs it passes
+            slide(from: oldOrigins)
+        }
         if changed { revealSelected(animated: window?.isVisible == true) }
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         relayout()
+    }
+
+    /// Slides tabs from where they were to the places `relayout` just gave them.
+    private func slide(from oldOrigins: [(TabItemView, NSPoint)]) {
+        let slots = oldOrigins.map { $0.0.frame.origin }
+        for (item, origin) in oldOrigins { item.setFrameOrigin(origin) }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.allowsImplicitAnimation = true
+            for ((item, _), slot) in zip(oldOrigins, slots) { item.animator().setFrameOrigin(slot) }
+        }
     }
 
     private func relayout() {
@@ -395,19 +448,25 @@ final class TabBarView: NSView {
         guard let drag else { return }
         let item = drag.item
         let x = strip.convert(windowPoint, from: nil).x - drag.grab
-        item.setFrameOrigin(NSPoint(x: min(max(0, x), max(0, strip.frame.width - item.frame.width)), y: 0))
+        func slotX(_ i: Int) -> CGFloat { items[..<i].reduce(0) { $0 + $1.frame.width + Self.spacing } }
+        // Pinned tabs stay in front: a tab only moves among its own kind.
+        let pinnedCount = items.filter(\.isPinned).count
+        let minX = item.isPinned ? 0 : slotX(pinnedCount)
+        let maxX = (item.isPinned ? slotX(pinnedCount) - Self.spacing : strip.frame.width) - item.frame.width
+        item.setFrameOrigin(NSPoint(x: min(max(minX, x), max(minX, maxX)), y: 0))
         // Where the mouse would put it, unclamped: dragging past either end still passes the end tab.
         let midX = x + item.frame.width / 2
 
         // It trades places with a neighbor once its middle crosses the neighbor's.
         guard var index = items.firstIndex(of: item) else { return }
         let start = index
-        func slotX(_ i: Int) -> CGFloat { items[..<i].reduce(0) { $0 + $1.frame.width + Self.spacing } }
-        while index + 1 < items.count, midX > slotX(index + 1) + items[index + 1].frame.width / 2 {
+        while index + 1 < items.count, items[index + 1].isPinned == item.isPinned,
+              midX > slotX(index + 1) + items[index + 1].frame.width / 2 {
             items.swapAt(index, index + 1)
             index += 1
         }
-        while index > 0, midX < slotX(index - 1) + items[index - 1].frame.width / 2 {
+        while index > 0, items[index - 1].isPinned == item.isPinned,
+              midX < slotX(index - 1) + items[index - 1].frame.width / 2 {
             items.swapAt(index, index - 1)
             index -= 1
         }

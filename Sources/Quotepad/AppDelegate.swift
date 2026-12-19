@@ -6,6 +6,10 @@ import Carbon.HIToolbox
 struct NoteTab: Codable {
     var id: String
     var text: String
+    /// Pinned tabs come first and can't be closed. Optional: notes saved before pinning don't have it.
+    var pinned: Bool?
+
+    var isPinned: Bool { pinned ?? false }
 }
 
 struct TabsState: Codable {
@@ -524,6 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         tabBar = TabBarView(frame: .zero)
         tabBar.onSelect = { [weak self] in self?.selectTab($0) }
         tabBar.onClose = { [weak self] in self?.closeTab($0) }
+        tabBar.onTogglePin = { [weak self] in self?.togglePin($0) }
         tabBar.onAdd = { [weak self] in self?.addTabAction() }
         tabBar.onMove = { [weak self] in self?.moveTab(from: $0, to: $1) }
         container.addSubview(tabBar)
@@ -915,6 +920,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             }
             if key == kVK_ANSI_RightBracket { selectRelativeTab(1); return true }
             if key == kVK_ANSI_LeftBracket { selectRelativeTab(-1); return true }
+            if key == kVK_ANSI_P { togglePin(selectedIndex); return true }
             if key == kVK_ANSI_C, let note = focusedText as? NoteTextView { note.copyWithPictures(); return true }
         case [.command, .option]:
             if key == kVK_RightArrow { selectRelativeTab(1); return true }
@@ -958,8 +964,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         return "새 메모"
     }
 
-    func refreshTabBar() {
-        tabBar.update(titles: tabs.map(tabTitle(for:)), selectedIndex: selectedIndex)
+    func refreshTabBar(move: (from: Int, to: Int)? = nil) {
+        tabBar.update(titles: tabs.map(tabTitle(for:)), pinned: tabs.map(\.isPinned), selectedIndex: selectedIndex, move: move)
     }
 
     func loadSelectedTabIntoEditor() {
@@ -985,9 +991,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         panel.makeFirstResponder(textView)
     }
 
+    /// Pinning moves a tab behind the last pinned one; unpinning makes it the first unpinned tab.
+    func togglePin(_ index: Int) {
+        guard tabs.indices.contains(index) else { return }
+        commitCurrentText()
+        let currentID = tabs[selectedIndex].id
+        var tab = tabs.remove(at: index)
+        tab.pinned = tab.isPinned ? nil : true
+        let target = tabs.filter(\.isPinned).count
+        tabs.insert(tab, at: target)
+        selectedIndex = tabs.firstIndex { $0.id == currentID } ?? 0
+        persistState()
+        refreshTabBar(move: (from: index, to: target))
+    }
+
     /// A tab dragged to a new position; the same tab stays selected.
     func moveTab(from: Int, to: Int) {
-        guard from != to, tabs.indices.contains(from), tabs.indices.contains(to) else { return }
+        guard from != to, tabs.indices.contains(from), tabs.indices.contains(to),
+              tabs[from].isPinned == tabs[to].isPinned else { return }
         commitCurrentText()
         let currentID = tabs[selectedIndex].id
         tabs.insert(tabs.remove(at: from), at: to)
@@ -1013,7 +1034,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     func closeTab(_ index: Int) {
-        guard tabs.count > 1, tabs.indices.contains(index) else { return }
+        guard tabs.count > 1, tabs.indices.contains(index), !tabs[index].isPinned else { return }
         commitCurrentText()
         let currentID = tabs[selectedIndex].id
         tabs.remove(at: index)
@@ -1028,7 +1049,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     @objc func closeCurrentTab() {
-        if tabs.count == 1 {
+        if tabs.count == 1 || tabs[selectedIndex].isPinned {
             hideOverlay()
         } else {
             closeTab(selectedIndex)
