@@ -111,8 +111,7 @@ final class TodoService {
     /// Browser sign-in to a new server, replacing the current one.
     func connect(to input: String) {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), let host = url.host, !host.isEmpty,
-              url.scheme == "https" || (url.scheme == "http" && ["localhost", "127.0.0.1", "[::1]"].contains(host)) else {
+        guard let url = URL(string: trimmed), OAuth.isSecureWebURL(url) else {
             update(.unavailable(MCPError.invalidURL.localizedDescription))
             return
         }

@@ -84,6 +84,7 @@
 "Monospaced" = "고정폭";
 "Nested numbers" = "하위 번호";
 "New Note" = "새 메모";
+"The server's sign-in address isn't a secure web address (https)" = "서버의 로그인 주소가 안전한 웹 주소(https)가 아니에요";
 "New Tab (⌘T)" = "새 탭 (⌘T)";
 "Pin Tab" = "탭 고정";
 "Unpin Tab" = "고정 해제";

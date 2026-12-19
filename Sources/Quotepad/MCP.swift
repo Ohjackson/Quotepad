@@ -169,6 +169,10 @@ enum OAuth {
         guard let registrationURL else {
             throw MCPError.discovery(String(localized: "This server doesn't let apps register themselves, so Quotepad can't connect"))
         }
+        // The server picks these addresses, and the first one is opened: only web pages, never files or other apps.
+        guard [authorizeURL, tokenURL, registrationURL].allSatisfy(isSecureWebURL) else {
+            throw MCPError.discovery(String(localized: "The server's sign-in address isn't a secure web address (https)"))
+        }
         let scope = (resourceMeta?["scopes_supported"] as? [String] ?? meta?["scopes_supported"] as? [String])?.joined(separator: " ")
 
         // 3. Receive the browser's redirect on 127.0.0.1, then register for that address.
@@ -281,6 +285,16 @@ enum OAuth {
             if let meta = await HTTP.getJSON(url) { return meta }
         }
         return nil
+    }
+
+    /// https, or plain http to this Mac.
+    static func isSecureWebURL(_ url: URL) -> Bool {
+        guard let host = url.host, !host.isEmpty else { return false }
+        switch url.scheme?.lowercased() {
+        case "https": return true
+        case "http": return ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host)
+        default: return false
+        }
     }
 
     static func origin(of url: URL) -> URL {

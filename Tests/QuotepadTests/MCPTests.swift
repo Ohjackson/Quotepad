@@ -74,6 +74,15 @@ final class MCPTests: XCTestCase {
             tokenEndpoint: "https://todo.test/token"))
     }
 
+    func testOnlySecureWebAddressesAreOpened() {
+        for allowed in ["https://example.com/authorize", "http://127.0.0.1:8080/authorize", "http://localhost/a", "http://[::1]:3000/a"] {
+            XCTAssertTrue(OAuth.isSecureWebURL(URL(string: allowed)!), allowed)
+        }
+        for refused in ["http://example.com/authorize", "file:///Applications/Calculator.app", "x-apple.systempreferences:a", "https:///a", "http://localhost.example.com"] {
+            XCTAssertFalse(OAuth.isSecureWebURL(URL(string: refused)!), refused)
+        }
+    }
+
     func testOverlappingCallsShareOneRefreshWhenTheTokenHasExpired() async throws {
         try await callTogether(client(expiresAt: .distantPast))
     }
