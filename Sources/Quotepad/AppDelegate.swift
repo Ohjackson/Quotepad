@@ -734,7 +734,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             return true
         }
         guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
-        return runSlashCommand(atLineEnd: false) || sendTodoLine() || continueMarkdownList()
+        return runSlashCommand(atLineEnd: false) || openLinkLine() || sendTodoLine() || continueMarkdownList()
+    }
+
+    // MARK: - Links
+
+    /// Return on a `/g address` line opens the address in Safari. The line stays in the note.
+    func openLinkLine() -> Bool {
+        let selection = textView.selectedRange()
+        guard selection.length == 0, !textView.hasMarkedText() else { return false }
+        let text = textView.string as NSString
+        var start = 0, contentsEnd = 0
+        text.getLineStart(&start, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: selection.location, length: 0))
+        guard let url = LinkCommand.url(in: text.substring(with: NSRange(location: start, length: contentsEnd - start))) else { return false }
+        textView.setSelectedRange(NSRange(location: contentsEnd, length: 0))
+        textView.insertNewline(nil)
+        LinkCommand.open(url)
+        return true
     }
 
     // MARK: - Todos

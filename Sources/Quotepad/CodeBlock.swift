@@ -884,3 +884,28 @@ enum CommandRunner {
         return "#!\(shell) -l\ncd ~\n\(command)\nexec \"\(shell)\" -l\n"
     }
 }
+
+/// `/g address`: opens a web address in Safari.
+enum LinkCommand {
+    /// "/ㅎ" = "/g" typed with the Korean layout on.
+    static let triggers = ["/g", "/ㅎ"]
+
+    /// The https address on a `/g` line; "example.com" counts as "https://example.com".
+    static func url(in line: String) -> URL? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard let trigger = triggers.first(where: { trimmed.lowercased().hasPrefix($0 + " ") }) else { return nil }
+        let address = trimmed.dropFirst(trigger.count).trimmingCharacters(in: .whitespaces)
+        guard !address.isEmpty, !address.contains(where: \.isWhitespace),
+              let url = URL(string: address.contains("://") ? address : "https://" + address),
+              url.scheme?.lowercased() == "https", let host = url.host, host.contains(".") else { return nil }
+        return url
+    }
+
+    static func open(_ url: URL) {
+        guard let safari = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Safari") else {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: safari, configuration: NSWorkspace.OpenConfiguration())
+    }
+}
