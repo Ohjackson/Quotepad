@@ -739,23 +739,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             return true
         }
         guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
-        return runSlashCommand(atLineEnd: false) || openLinkLine() || sendTodoLine() || continueMarkdownList()
-    }
-
-    // MARK: - Links
-
-    /// Return on a `/g address` line opens the address in Safari. The line stays in the note.
-    func openLinkLine() -> Bool {
-        let selection = textView.selectedRange()
-        guard selection.length == 0, !textView.hasMarkedText() else { return false }
-        let text = textView.string as NSString
-        var start = 0, contentsEnd = 0
-        text.getLineStart(&start, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: selection.location, length: 0))
-        guard let url = LinkCommand.url(in: text.substring(with: NSRange(location: start, length: contentsEnd - start))) else { return false }
-        textView.setSelectedRange(NSRange(location: contentsEnd, length: 0))
-        textView.insertNewline(nil)
-        LinkCommand.open(url)
-        return true
+        return runSlashCommand(atLineEnd: false) || sendTodoLine() || continueMarkdownList()
     }
 
     // MARK: - Todos
@@ -1118,8 +1102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             if key == kVK_ANSI_Comma { toggleSettings(); return true }
             // ⌘↩ in the todo tab sends its checks and new lines.
             if key == kVK_Return, showingTodos { todoView.send(); return true }
-            // ⌘↩ in a command box runs it.
-            if key == kVK_Return, let box = focusedText?.delegate as? CodeBlockView, box.runCommand() { return true }
+            // ⌘↩ in a command box runs it; in a link box it opens the address.
+            if key == kVK_Return, let box = focusedText?.delegate as? CodeBlockView, box.performAction() { return true }
             // A menu-bar-only app has no Edit menu, which is what normally delivers these.
             if let focusedText, handleEditCommand(key: key, in: focusedText) { return true }
         case [.command, .shift]:
@@ -1171,7 +1155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     func tabTitle(for tab: NoteTab) -> String {
         for line in tab.text.split(whereSeparator: \.isNewline) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed != NoteCodec.fence && trimmed != NoteCodec.commandFence && NoteCodec.codeFenceLanguage(trimmed) == nil else { continue }
+            guard trimmed != NoteCodec.fence && trimmed != NoteCodec.commandFence && trimmed != NoteCodec.linkFence && NoteCodec.codeFenceLanguage(trimmed) == nil else { continue }
             let title = Markdown.plainTitle(trimmed)
             if !title.isEmpty {
                 return String(title.prefix(80))

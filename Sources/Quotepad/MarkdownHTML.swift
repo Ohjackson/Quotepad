@@ -16,7 +16,7 @@ enum MarkdownHTML {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
             // Fenced code: ``` one-line boxes and ~~~ code blocks.
-            if trimmed == NoteCodec.fence || trimmed == NoteCodec.commandFence || NoteCodec.codeFenceLanguage(trimmed) != nil {
+            if trimmed == NoteCodec.fence || trimmed == NoteCodec.commandFence || trimmed == NoteCodec.linkFence || NoteCodec.codeFenceLanguage(trimmed) != nil {
                 closeLists()
                 let closing = trimmed.hasPrefix(NoteCodec.fence) ? NoteCodec.fence : NoteCodec.codeFence
                 var code: [String] = []

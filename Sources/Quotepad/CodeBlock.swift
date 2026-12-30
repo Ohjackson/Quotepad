@@ -2,11 +2,12 @@ import Cocoa
 import UniformTypeIdentifiers
 
 // Boxes with a copy button, embedded in the note as TextKit 2 view attachments. On disk they're
-// Markdown fences, so notes stay plain text. Three kinds:
+// Markdown fences, so notes stay plain text. Four kinds:
 //
 //  - Snippet (`/p`): one line for emails, keys, commands.
 //  - Command (`/c`): one shell command, with a button that runs it in a new Terminal window.
 //  - Code (`/code`): multi-line code with syntax coloring for the language picked in its header.
+//  - Link (`/g`): one web address, opened in Safari with Return or its button.
 //
 // Typing a trigger and then Space (or Return) turns the line into the box.
 //
@@ -14,8 +15,11 @@ import UniformTypeIdentifiers
 //     someone@example.com         npm run dev                def hello():
 //     ```                         ```                            print("hi")
 //                                                            ~~~
+//     ```url
+//     https://example.com
+//     ```
 //
-// Both scroll horizontally instead of wrapping.
+// All of them scroll horizontally instead of wrapping.
 
 @MainActor
 protocol CodeBlockHost: AnyObject {
@@ -34,6 +38,8 @@ enum CodeBlockKind {
     case command
     /// Multi-line, created with `/code`, stored between ~~~ fences.
     case code
+    /// One web address, created with `/g`, stored between ```url and ``` fences.
+    case link
 }
 
 final class CodeBlockAttachment: NSTextAttachment {
@@ -97,6 +103,8 @@ final class CodeBlockViewProvider: NSTextAttachmentViewProvider {
 private final class BoxBackgroundView: NSView {
     /// A command box: dark like a terminal, with a green edge.
     var isTerminal = false { didSet { needsDisplay = true } }
+    /// A link box: tinted blue.
+    var isLink = false { didSet { needsDisplay = true } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -111,6 +119,9 @@ private final class BoxBackgroundView: NSView {
         if isTerminal {
             layer?.borderColor = NSColor.systemGreen.withAlphaComponent(0.45).cgColor
             layer?.backgroundColor = NSColor(srgbRed: 0.10, green: 0.11, blue: 0.12, alpha: 0.92).cgColor
+        } else if isLink {
+            layer?.borderColor = NSColor.systemBlue.withAlphaComponent(0.55).cgColor
+            layer?.backgroundColor = NSColor.systemBlue.withAlphaComponent(0.10).cgColor
         } else {
             layer?.borderColor = NSColor.separatorColor.cgColor
             layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.06).cgColor
@@ -146,7 +157,7 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
     static func height(for attachment: CodeBlockAttachment) -> CGFloat {
         let text = CGFloat(attachment.lineCount) * lineHeight
         switch attachment.kind {
-        case .snippet, .command: return text + (innerPadding + verticalMargin) * 2
+        case .snippet, .command, .link: return text + (innerPadding + verticalMargin) * 2
         case .code: return text + headerHeight + innerPadding + verticalMargin * 2
         }
     }
@@ -160,6 +171,8 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
     private let runButton = IconButton(symbolName: "play.fill", pointSize: 10, weight: .medium, cornerRadius: 5, label: String(localized: "Run in Terminal"))
     /// The dimmed "$" in front of a command.
     private let prompt = NSTextField(labelWithString: "$")
+    /// The compass in front of an address.
+    private let linkIcon = NSImageView()
     private let languageMenu = NSPopUpButton(frame: .zero, pullsDown: false)
     /// The guessed language while the block has none picked (`attachment.language == nil`).
     private var detectedLanguage: CodeLanguage?
@@ -168,6 +181,7 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
     private var runResetWork: DispatchWorkItem?
     private var isCode: Bool { attachment.kind == .code }
     private var isCommand: Bool { attachment.kind == .command }
+    private var isLink: Bool { attachment.kind == .link }
 
     init(attachment: CodeBlockAttachment) {
         self.attachment = attachment
@@ -176,6 +190,7 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
             appearance = NSAppearance(named: .darkAqua) // light text and buttons on the terminal-dark box
             box.isTerminal = true
         }
+        box.isLink = attachment.kind == .link
         addSubview(box)
 
         editor.isRichText = false
@@ -211,7 +226,12 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
         scrollView.verticalScrollElasticity = .none
         addSubview(scrollView)
 
-        placeholder.stringValue = isCode ? String(localized: "Code") : isCommand ? String(localized: "Command to run (▶ or ⌘↩)") : String(localized: "Something to copy: an email, a command…")
+        placeholder.stringValue = switch attachment.kind {
+        case .snippet: String(localized: "Something to copy: an email, a command…")
+        case .command: String(localized: "Command to run (▶ or ⌘↩)")
+        case .code: String(localized: "Code")
+        case .link: String(localized: "Address to open (Enter opens it in Safari)")
+        }
         placeholder.font = Self.font
         placeholder.textColor = .placeholderTextColor
         placeholder.isHidden = !attachment.content.isEmpty
@@ -226,7 +246,17 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
             prompt.textColor = NSColor.systemGreen.withAlphaComponent(0.8)
             addSubview(prompt)
             runButton.toolTip = String(localized: "Run in Terminal (⌘↩)")
-            runButton.onClick = { [weak self] in self?.runCommand() }
+            runButton.onClick = { [weak self] in self?.performAction() }
+            addSubview(runButton)
+        }
+
+        if isLink {
+            linkIcon.image = NSImage(systemSymbolName: "safari", accessibilityDescription: nil)
+            linkIcon.contentTintColor = .systemBlue
+            addSubview(linkIcon)
+            runButton.setSymbol("arrow.up.right", label: String(localized: "Open in Safari"))
+            runButton.toolTip = String(localized: "Open in Safari (↩)")
+            runButton.onClick = { [weak self] in self?.performAction() }
             addSubview(runButton)
         }
 
@@ -249,7 +279,13 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
         }
 
         setAccessibilityRole(.group)
-        setAccessibilityLabel(isCode ? String(localized: "Code block") : isCommand ? String(localized: "Run box") : String(localized: "Copy box"))
+        let accessibilityName = switch attachment.kind {
+        case .snippet: String(localized: "Copy box")
+        case .command: String(localized: "Run box")
+        case .code: String(localized: "Code block")
+        case .link: String(localized: "Link box")
+        }
+        setAccessibilityLabel(accessibilityName)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -276,7 +312,8 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
                 height: textHeight
             )
         } else {
-            // The copy button sits beside the only line; a command's run button before it, and its "$" in front.
+            // The copy button sits beside the only line; a command's run button or a link's open button before it,
+            // and the "$" or the compass in front.
             copyButton.frame = NSRect(x: box.frame.maxX - 6 - buttonSize, y: box.frame.midY - buttonSize / 2, width: buttonSize, height: buttonSize)
             var buttonsMinX = copyButton.frame.minX
             if isCommand {
@@ -285,6 +322,11 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
                 let promptWidth = ceil(("$ " as NSString).size(withAttributes: [.font: Self.font]).width)
                 prompt.frame = NSRect(x: textX - 2, y: box.frame.midY - Self.lineHeight / 2, width: promptWidth + 4, height: Self.lineHeight)
                 textX += promptWidth
+            } else if isLink {
+                runButton.frame = copyButton.frame.offsetBy(dx: -(buttonSize + 2), dy: 0)
+                buttonsMinX = runButton.frame.minX
+                linkIcon.frame = NSRect(x: textX - 2, y: box.frame.midY - 8, width: 16, height: 16)
+                textX += 22
             }
             textFrame = NSRect(
                 x: textX,
@@ -330,19 +372,34 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
     }
 
-    /// Runs a command box's command in a new Terminal window. False for other boxes.
+    /// Runs a command box's command in a new Terminal window, or opens a link box's address in Safari.
+    /// False for other boxes.
     @discardableResult
-    func runCommand() -> Bool {
-        guard isCommand else { return false }
-        let command = attachment.content.trimmingCharacters(in: .whitespaces)
-        guard !command.isEmpty else { return true }
-        CommandRunner.run(command)
-        runButton.setSymbol("checkmark", label: String(localized: "Ran"))
+    func performAction() -> Bool {
+        guard isCommand || isLink else { return false }
+        let content = attachment.content.trimmingCharacters(in: .whitespaces)
+        guard !content.isEmpty else { return true }
+        if isLink {
+            guard let url = LinkCommand.url(from: content) else {
+                NSSound.beep()
+                return true
+            }
+            LinkCommand.open(url)
+            showDone(symbol: "arrow.up.right", done: String(localized: "Opened"), idle: String(localized: "Open in Safari"))
+        } else {
+            CommandRunner.run(content)
+            showDone(symbol: "play.fill", done: String(localized: "Ran"), idle: String(localized: "Run in Terminal"))
+        }
+        return true
+    }
+
+    /// A checkmark on the action button for a moment.
+    private func showDone(symbol: String, done: String, idle: String) {
+        runButton.setSymbol("checkmark", label: done)
         runResetWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.runButton.setSymbol("play.fill", label: String(localized: "Run in Terminal")) }
+        let work = DispatchWorkItem { [weak self] in self?.runButton.setSymbol(symbol, label: idle) }
         runResetWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
-        return true
     }
 
     // MARK: - NSTextViewDelegate
@@ -429,7 +486,13 @@ final class CodeBlockView: NSView, NSTextViewDelegate {
     func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         if isCode { return handleCodeCommand(selector, in: textView) }
         switch selector {
-        case #selector(NSResponder.insertNewline(_:)),
+        // Return in a link box opens its address; an empty one is left like any one-line box.
+        case #selector(NSResponder.insertNewline(_:)) where isLink && !textView.string.trimmingCharacters(in: .whitespaces).isEmpty,
+             #selector(NSResponder.insertLineBreak(_:)) where isLink && !textView.string.trimmingCharacters(in: .whitespaces).isEmpty:
+            performAction()
+            return true
+        case #selector(NSResponder.insertLineBreak(_:)) where isLink,
+             #selector(NSResponder.insertNewline(_:)),
              #selector(NSResponder.insertTab(_:)),
              #selector(NSResponder.moveDown(_:)):
             attachment.host?.codeBlockRequestsExit(attachment, after: true)
@@ -483,10 +546,13 @@ enum NoteCodec {
     static let fence = "```"
     static let commandFence = "```sh"
     static let codeFence = "~~~"
+    static let linkFence = "```url"
     // Typed with the Korean layout on, "/p" comes out as "/ㅔ" and "/code" as "/챙ㄷ".
     static let snippetTriggers: Set<String> = ["/p", "/ㅔ"]
     static let codeTriggers: Set<String> = ["/code", "/코드", "/챙ㄷ"]
     static let commandTriggers: Set<String> = ["/c", "/ㅊ"]
+    /// "/ㅎ" = "/g" typed with the Korean layout on.
+    static let linkTriggers: Set<String> = ["/g", "/ㅎ"]
     /// "/ㅗ디ㅔ" = "/help" typed with the Korean layout on.
     static let helpTriggers: Set<String> = ["/help", "/도움말", "/ㅗ디ㅔ", "/h", "/ㅗ"]
     /// Show the help as soon as they're typed, without Space or Return.
@@ -499,6 +565,7 @@ enum NoteCodec {
         if snippetTriggers.contains(line) || Settings.shortcutSet(Settings.shared.snippetShortcuts).contains(line) { return .snippet }
         if codeTriggers.contains(line) || Settings.shortcutSet(Settings.shared.codeShortcuts).contains(line) { return .code }
         if commandTriggers.contains(line) || Settings.shortcutSet(Settings.shared.commandShortcuts).contains(line) { return .command }
+        if linkTriggers.contains(line) { return .link }
         return nil
     }
 
@@ -519,16 +586,16 @@ enum NoteCodec {
         return string
     }
 
-    /// Turns ``` fenced one-line blocks into snippets, ```sh ones into command boxes and ~~~ fenced
-    /// blocks into code blocks.
+    /// Turns ``` fenced one-line blocks into snippets, ```sh ones into command boxes, ```url ones into
+    /// link boxes and ~~~ fenced blocks into code blocks.
     static func decode(_ text: String, attributes: [NSAttributedString.Key: Any], host: CodeBlockHost?) -> NSAttributedString {
         let lines = text.components(separatedBy: "\n")
         let result = NSMutableAttributedString()
         var index = 0
         while index < lines.count {
             if index > 0 { result.append(NSAttributedString(string: "\n", attributes: attributes)) }
-            if lines[index] == fence || lines[index] == commandFence, index + 2 < lines.count, lines[index + 2] == fence {
-                let attachment = CodeBlockAttachment(content: lines[index + 1], kind: lines[index] == fence ? .snippet : .command)
+            if let kind = oneLineKind(lines[index]), index + 2 < lines.count, lines[index + 2] == fence {
+                let attachment = CodeBlockAttachment(content: lines[index + 1], kind: kind)
                 attachment.host = host
                 result.append(attachmentString(attachment, attributes: attributes))
                 index += 3
@@ -547,6 +614,16 @@ enum NoteCodec {
             }
         }
         return result
+    }
+
+    /// The one-line box an opening fence starts, if it's one.
+    private static func oneLineKind(_ line: String) -> CodeBlockKind? {
+        switch line {
+        case fence: .snippet
+        case commandFence: .command
+        case linkFence: .link
+        default: nil
+        }
     }
 
     /// A line of text with its `![](images/…)` references turned into pictures.
@@ -585,6 +662,7 @@ enum NoteCodec {
             case .snippet: output += "\(fence)\n\(block.content)\n\(fence)"
             case .command: output += "\(commandFence)\n\(block.content)\n\(fence)"
             case .code: output += "\(codeFence)\(block.language ?? "")\n\(block.content)\n\(codeFence)"
+            case .link: output += "\(linkFence)\n\(block.content)\n\(fence)"
             }
             cursor = range.location + range.length
         }
@@ -896,16 +974,11 @@ enum CommandRunner {
     }
 }
 
-/// `/g address`: opens a web address in Safari.
+/// Opens a link box's web address in Safari.
 enum LinkCommand {
-    /// "/ㅎ" = "/g" typed with the Korean layout on.
-    static let triggers = ["/g", "/ㅎ"]
-
-    /// The https address on a `/g` line; "example.com" counts as "https://example.com".
-    static func url(in line: String) -> URL? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard let trigger = triggers.first(where: { trimmed.lowercased().hasPrefix($0 + " ") }) else { return nil }
-        let address = trimmed.dropFirst(trigger.count).trimmingCharacters(in: .whitespaces)
+    /// The https URL for an address; "example.com" counts as "https://example.com".
+    static func url(from address: String) -> URL? {
+        let address = address.trimmingCharacters(in: .whitespaces)
         guard !address.isEmpty, !address.contains(where: \.isWhitespace),
               let url = URL(string: address.contains("://") ? address : "https://" + address),
               url.scheme?.lowercased() == "https", let host = url.host, host.contains(".") else { return nil }
