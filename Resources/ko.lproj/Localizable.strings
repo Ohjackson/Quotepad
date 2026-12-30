@@ -146,7 +146,7 @@
 "The server refused the request" = "서버가 요청을 거절했어요";
 "The server responded with an error (%lld)" = "서버가 오류로 응답했어요 (%lld)";
 "Theme" = "테마";
-"This help" = "이 도움말";
+"This help · /h shows it as you type" = "이 도움말 · /h는 입력하는 즉시 표시";
 "This server doesn't let apps register themselves, so Quotepad can't connect" = "이 서버는 앱 자동 등록을 지원하지 않아 연결할 수 없어요";
 "This server doesn't offer todo tools" = "이 서버는 할 일 도구를 지원하지 않아요";
 "This server doesn't support PKCE (S256) sign-in" = "이 서버는 PKCE(S256) 로그인을 지원하지 않아요";

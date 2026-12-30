@@ -488,7 +488,11 @@ enum NoteCodec {
     static let codeTriggers: Set<String> = ["/code", "/코드", "/챙ㄷ"]
     static let commandTriggers: Set<String> = ["/c", "/ㅊ"]
     /// "/ㅗ디ㅔ" = "/help" typed with the Korean layout on.
-    static let helpTriggers: Set<String> = ["/help", "/도움말", "/ㅗ디ㅔ"]
+    static let helpTriggers: Set<String> = ["/help", "/도움말", "/ㅗ디ㅔ", "/h", "/ㅗ"]
+    /// Show the help as soon as they're typed, without Space or Return.
+    static let instantHelpTriggers: Set<String> = ["/h", "/ㅗ"]
+    /// The way from "/h" to "/help" (in both layouts), during which the instant help stays up.
+    static let instantHelpSteps: Set<String> = ["/h", "/he", "/hel", "/help", "/ㅗ", "/ㅗㄷ", "/ㅗ디", "/ㅗ디ㅔ"]
 
     /// The box a trigger line asks for: the built-in words, or the user's own from Settings.
     static func trigger(_ line: String) -> CodeBlockKind? {
@@ -594,6 +598,13 @@ final class NoteTextView: NSTextView {
     weak var codeBlockHost: CodeBlockHost?
     /// Called for a typed space; returns true when it completed a trigger like "/code" and was used up.
     var spaceHandler: (() -> Bool)?
+    /// Called while a character is still being composed (Korean), which `textDidChange` doesn't report.
+    var compositionHandler: (() -> Void)?
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        compositionHandler?()
+    }
 
     // Pinch on the trackpad: spread to make the text bigger, pinch to make it smaller. It changes the
     // font size setting in whole points, so the settings slider follows.

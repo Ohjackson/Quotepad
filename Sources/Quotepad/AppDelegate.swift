@@ -83,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         popover.delegate = self
         return popover
     }()
+    /// The help card is up because "/h" was typed, and that text is still in the note.
+    var instantHelp = false
+    var dismissingInstantHelp = false
     var tabBar: TabBarView!
     var separator: SeparatorView!
     var scrollView: NSScrollView!
@@ -570,6 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         textView.textContainer?.widthTracksTextView = true
         textView.delegate = self
         textView.codeBlockHost = self
+        textView.compositionHandler = { [weak self] in self?.updateInstantHelp() }
         textView.spaceHandler = { [weak self] in self?.runSlashCommand(atLineEnd: true) ?? false }
         textView.textColor = .labelColor
         textView.drawsBackground = false
@@ -717,6 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         commitCurrentText()
         refreshTabBar()
         scheduleSave()
+        updateInstantHelp()
     }
 
     // MARK: - Code boxes
@@ -916,17 +921,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     func runSlashCommand(atLineEnd: Bool) -> Bool {
         guard let (lineRange, line) = caretLine(),
               !atLineEnd || textView.selectedRange().location == NSMaxRange(lineRange) else { return false }
-        if NoteCodec.helpTriggers.contains(line) {
-            if textView.shouldChangeText(in: lineRange, replacementString: "") {
-                textView.textStorage?.replaceCharacters(in: lineRange, with: "")
-                textView.didChangeText()
-            }
-            showHelp()
+        // A user's own shortcut wins over a built-in help word.
+        if let kind = NoteCodec.trigger(line) {
+            insertCodeBlock(kind, replacing: lineRange)
             return true
         }
-        guard let kind = NoteCodec.trigger(line) else { return false }
-        insertCodeBlock(kind, replacing: lineRange)
+        guard NoteCodec.helpTriggers.contains(line) else { return false }
+        instantHelp = false // the card stays up when its text goes
+        clearLine(lineRange)
+        showHelp()
         return true
+    }
+
+    func clearLine(_ range: NSRange) {
+        guard textView.shouldChangeText(in: range, replacementString: "") else { return }
+        textView.textStorage?.replaceCharacters(in: range, with: "")
+        textView.didChangeText()
+    }
+
+    /// Typing "/h" on its own line shows the help at once. It stays while the line grows into "/help"
+    /// and goes when it turns into something else.
+    func updateInstantHelp() {
+        guard !dismissingInstantHelp else { return }
+        // Not `caretLine()`: with the Korean layout on, the "ㅗ" of "/ㅗ" is still being composed.
+        let text = textView.string as NSString
+        let lineRange = text.lineRange(for: NSRange(location: min(textView.selectedRange().location, text.length), length: 0))
+        let line = text.substring(with: lineRange).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if instantHelp {
+            guard !NoteCodec.instantHelpSteps.contains(line) else { return }
+            instantHelp = false
+            helpPopover.close()
+        } else if NoteCodec.instantHelpTriggers.contains(line), NoteCodec.trigger(line) == nil {
+            showHelp()
+            instantHelp = true
+        }
+    }
+
+    /// Esc on the instant help: closes the card and takes the typed "/h" away.
+    func dismissInstantHelp() {
+        dismissingInstantHelp = true // the edits below pass through half-typed states
+        if textView.hasMarkedText() {
+            textView.inputContext?.discardMarkedText()
+            textView.unmarkText()
+        }
+        if let (lineRange, line) = caretLine(), NoteCodec.instantHelpSteps.contains(line) { clearLine(lineRange) }
+        dismissingInstantHelp = false
+        instantHelp = false
+        helpPopover.close()
     }
 
     /// The help card, under the caret.
@@ -1063,6 +1104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         let focusedText = panel.firstResponder as? NSTextView
 
         if key == kVK_Escape && flags.isEmpty {
+            if instantHelp, helpPopover.isShown { dismissInstantHelp(); return true }
             if focusedText?.hasMarkedText() == true { return false } // let the IME cancel composition first
             if helpPopover.isShown { helpPopover.close(); return true } // Esc closes the help card first
             hideOverlay()

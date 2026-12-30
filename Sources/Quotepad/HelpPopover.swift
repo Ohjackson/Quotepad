@@ -10,7 +10,7 @@ final class HelpViewController: NSViewController {
             (String(localized: "/g address"), String(localized: "Enter opens it in Safari")),
             (String(localized: "/t task"), String(localized: "Enter sends it as a todo to the connected server (⌘, → Connection)")),
             (String(localized: "⌘↩ (todo tab)"), String(localized: "Sends checked todos and new lines at once")),
-            ("/help", String(localized: "This help")),
+            ("/h  /help", String(localized: "This help · /h shows it as you type")),
             (String(localized: "⌘, → Shortcuts"), String(localized: "Add your own shortcuts")),
         ]),
         ("Markdown", [
