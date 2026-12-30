@@ -7,6 +7,7 @@ final class HelpViewController: NSViewController {
             ("/code", String(localized: "Code block · language detected automatically")),
             ("/p", String(localized: "One-line copy box")),
             ("/c", String(localized: "Run box · ▶ or ⌘↩ runs it in Terminal")),
+            (String(localized: "/g address"), String(localized: "Enter opens it in Safari")),
             (String(localized: "/t task"), String(localized: "Enter sends it as a todo to the connected server (⌘, → Connection)")),
             (String(localized: "⌘↩ (todo tab)"), String(localized: "Sends checked todos and new lines at once")),
             ("/help", String(localized: "This help")),
