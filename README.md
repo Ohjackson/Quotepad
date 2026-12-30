@@ -82,7 +82,7 @@ To hide the menu bar icon, turn off **Show menu bar icon** in the gear menu (or 
 | `/p` <kbd>Space</kbd> | Insert a one-line copy box (<kbd>Return</kbd> works too) |
 | `/c` <kbd>Space</kbd> | Insert a command box; <kbd>⌘</kbd> <kbd>Return</kbd> in it runs the command in Terminal |
 | `/code` <kbd>Space</kbd> | Insert a multi-line code block (<kbd>Return</kbd> works too) |
-| `/help` <kbd>Space</kbd> | Show commands, Markdown syntax and shortcuts |
+| `/h` | Show commands, Markdown syntax and shortcuts as soon as it's typed (`/help` <kbd>Space</kbd> works too) |
 | `/g https://…` <kbd>Return</kbd> | Open the address in Safari (`https://` can be left out) |
 | `/t text` <kbd>Return</kbd> | Send the line to the connected todo server; it's struck through once sent |
 | <kbd>⌘</kbd><kbd>Return</kbd> in the todo tab | Complete the checked todos and add the new lines |
