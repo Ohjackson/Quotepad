@@ -108,7 +108,7 @@ The todo tab and `/t` appear when the server offers these three tools (the todo 
 | Tool | Arguments Quotepad sends | What Quotepad reads from `structuredContent` |
 | --- | --- | --- |
 | `list_todos` | `{"includeBacklog": false}` | `todos`: `[{"id", "title", "parentId"?}]` (a todo whose `parentId` is in the list is shown indented under it) |
-| `add_todo` | `{"items": [{"title": "…", "children": [{"title": "…"}]}, …]}` (up to 10 items per call, 10 children each) | nothing (success unless `isError`) |
+| `add_todo` | `{"items": [{"title": "…", "children": [{"title": "…"}]}, …]}` (up to 10 items per call, 10 children each) | nothing (success unless `isError`; an error that still lists what it `added` counts as added) |
 | `complete_todo` | `{"itemId": "…"}` | `status`: `"completed"`, or `"already_done"` / `"not_found"` / `"conflict"` (the list is reloaded) |
 
 Optional arguments are used only when the tool's `inputSchema` lists them:
@@ -118,8 +118,11 @@ Optional arguments are used only when the tool's `inputSchema` lists them:
 | `list_todos` `{"focus": true}` | **Settings → Todo list → Today's focus**: the tab lists only today's focus list. The result's `focusDate` (`yyyy-MM-dd`) is the day that list was picked for; a list from another day is shown as not picked yet. |
 | `add_todo` item `parentId` | A line typed under an existing todo is added as its step (with the steps typed under it). Without it, such a line is added as a todo of its own. |
 | `add_todo` item `focus` (with `now`) | While the tab lists today's focus, a new top-level line is sent with `"focus": true` and `now` (the local time with its UTC offset), so it also goes in today's focus and stays in the tab. Without it, new lines go to the main list only. |
+| `list_todos` result `sections` (`[{"id", "title", "tab"?}]`, in list order) and todo `sectionId` | **Settings → Section**: the tab lists only the todos of the chosen section, with their steps (steps carry their parent's `sectionId`). Not used with today's focus. |
+| `list_todos` `{"sectionId": "…"}` | Asked when a result says `"truncated": true` while the tab lists one section: only that section's todos, so a long list doesn't cut it short. |
+| `add_todo` item `sectionId` | While the tab lists one section, a new top-level line is sent with its `sectionId`, so it stays in the tab (never together with `parentId`). Without it, new lines go to the main list. `/t` lines still go to the main list. |
 
-Nothing in the todo tab is sent until <kbd>⌘</kbd><kbd>Return</kbd>: a checked box is only a mark (<kbd>⌘</kbd><kbd>Z</kbd> or another click takes it back), and the marks and new lines are kept across restarts until they're sent. Editing an existing todo's title isn't sent (the convention has no edit tool). When the server can't be reached, a `/t` line stays in the note as you typed it: press <kbd>Return</kbd> on it again to resend.
+While the todo tab is on screen, the list is refreshed every 30 seconds. Nothing in it is sent until <kbd>⌘</kbd><kbd>Return</kbd>: a checked box is only a mark (<kbd>⌘</kbd><kbd>Z</kbd> or another click takes it back), and the marks and new lines are kept across restarts until they're sent. Editing an existing todo's title isn't sent (the convention has no edit tool). When the server can't be reached, a `/t` line stays in the note as you typed it: press <kbd>Return</kbd> on it again to resend.
 
 ## Where your notes live
 
