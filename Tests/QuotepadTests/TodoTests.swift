@@ -208,3 +208,82 @@ final class TodoSheetTests: XCTestCase {
         XCTAssertEqual(TodoEditorView.removing(["a"], from: todos).map(\.id), ["c"])
     }
 }
+
+@MainActor
+final class TodoEditorTests: XCTestCase {
+    private func editor(_ titles: [String]) -> TodoEditorView {
+        let view = TodoEditorView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        view.baseAttributes = { [.font: NSFont.systemFont(ofSize: 14)] }
+        view.show(listing(titles))
+        return view
+    }
+
+    private func listing(_ titles: [String]) -> TodoService.Listing {
+        TodoService.Listing(todos: titles.map { RemoteTodo(id: "id-" + $0, title: $0, parentID: nil) }, isFocus: false, focusDate: nil)
+    }
+
+    private func pressReturn(in view: TodoEditorView, before title: String) {
+        let caret = (view.textView.string as NSString).range(of: title).location
+        view.textView.setSelectedRange(NSRange(location: caret, length: 0))
+        _ = view.textView(view.textView, doCommandBy: #selector(NSResponder.insertNewline(_:)))
+    }
+
+    func testReturnBeforeATitleDoesNotCopyTheTodo() {
+        let view = editor(["a", "b"])
+        pressReturn(in: view, before: "a")
+        XCTAssertEqual(view.draft, TodoDraft())
+        view.show(listing(["a", "b"]))
+        XCTAssertEqual(view.textView.string, "- [ ] a\n- [ ] b\n- [ ] ")
+    }
+
+    func testUndoneReturnKeepsTheTodo() {
+        let view = editor(["a", "b"])
+        pressReturn(in: view, before: "a")
+        view.undoManager(for: view.textView)?.undo()
+        XCTAssertEqual(view.textView.string, "- [ ] a\n- [ ] b\n- [ ] ")
+        XCTAssertEqual(view.draft, TodoDraft())
+    }
+
+    func testLinesThatArrivedAreNotSentAgain() {
+        let listed = [RemoteTodo(id: "1", title: "a", parentID: nil), RemoteTodo(id: "2", title: "b", parentID: nil)]
+        // "a" was there before the send, so a new "a" is still to go out; "b" arrived once.
+        let left = TodoEditorView.removingArrived(from: [NewTodo(title: "a"), NewTodo(title: "b"), NewTodo(title: "b")],
+                                                  known: ["1"], listed: listed)
+        XCTAssertEqual(left, [NewTodo(title: "a"), NewTodo(title: "b")])
+    }
+
+    func testOnlyTheStepsThatArrivedAreLeftOut() {
+        let item = NewTodo(title: "Trip", children: (1...12).map { "s\($0)" }, parentID: "p")
+        // The first call took the line and nine steps; the second got no answer.
+        let listed = (["Trip"] + (1...9).map { "s\($0)" }).map { RemoteTodo(id: "new-" + $0, title: $0, parentID: "p") }
+        XCTAssertEqual(TodoEditorView.removingArrived(from: [item], known: ["p"], listed: listed),
+                       ["s10", "s11", "s12"].map { NewTodo(title: $0, parentID: "p") })
+        XCTAssertEqual(TodoEditorView.removingArrived(from: [item], known: ["p"], listed: []), [item])
+    }
+
+    func testAnotherKindOfListDoesNotTellWhatArrived() {
+        let view = editor(["a"])
+        view.textView.insertText("milk", replacementRange: view.textView.selectedRange())
+        // Sent from today's focus, which didn't have the main list's older "milk".
+        view.unconfirmed = .init(known: ["id-a"], isFocus: true)
+        view.show(listing(["a", "milk"]))
+        XCTAssertEqual(view.draft.added, [NewTodo(title: "milk")])
+        view.unconfirmed = .init(known: ["id-a"], isFocus: false)
+        view.show(listing(["a", "milk"]))
+        XCTAssertEqual(view.draft.added, [])
+    }
+
+    func testErrorAfterSavingCountsAsAdded() {
+        XCTAssertTrue(TodoService.savedDespiteError(MCPToolResult(structured: ["added": [["id": "1"]]], isError: true, text: "")))
+        XCTAssertFalse(TodoService.savedDespiteError(MCPToolResult(structured: ["error": "invalid_parent"], isError: true, text: "")))
+        XCTAssertTrue(TodoService.mayHaveArrived(URLError(.timedOut)))
+        XCTAssertFalse(TodoService.mayHaveArrived(URLError(.notConnectedToInternet)))
+        XCTAssertFalse(TodoService.mayHaveArrived(MCPError.rpc("no")))
+    }
+
+    func testReturnInsideATitleKeepsTheTodoOnTheFirstHalf() {
+        let view = editor(["milk eggs"])
+        pressReturn(in: view, before: "eggs")
+        XCTAssertEqual(view.draft.added, [NewTodo(title: "eggs")])
+    }
+}

@@ -154,32 +154,41 @@ final class TodoService {
         let isFocus: Bool
         /// With focus: the day (yyyy-MM-dd) the server's focus list was picked for; nil if never.
         let focusDate: String?
+        /// The server left todos out because the list is too long.
+        var truncated = false
     }
 
-    func listTodos() async throws -> Listing {
+    /// `focus`: today's focus or the main list, whichever Settings says.
+    func listTodos(focus: Bool? = nil) async throws -> Listing {
         try await ensureReady()
-        let focus = listsFocus
+        let focus = focus ?? listsFocus
         let result = try await call("list_todos", focus ? ["focus": true] : ["includeBacklog": false])
         if result.isError { throw MCPError.rpc(result.text) }
-        guard let items = result.structured["todos"] as? [[String: Any]] else {
+        return try Self.listing(from: result.structured, isFocus: focus)
+    }
+
+    static func listing(from structured: [String: Any], isFocus: Bool) throws -> Listing {
+        guard let items = structured["todos"] as? [[String: Any]] else {
             throw MCPError.rpc(String(localized: "The server didn't send a todo list (todos)"))
         }
         let todos: [RemoteTodo] = items.compactMap { item in
             guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
             return RemoteTodo(id: id, title: title, parentID: item["parentId"] as? String)
         }
-        return Listing(todos: todos, isFocus: focus, focusDate: result.structured["focusDate"] as? String)
+        return Listing(todos: todos, isFocus: isFocus, focusDate: structured["focusDate"] as? String,
+                       truncated: structured["truncated"] as? Bool ?? false)
     }
 
     func addTodo(_ title: String) async throws {
-        try await add([["title": title]])
+        _ = try await add([["title": title]])
     }
 
     /// Sends new todos, their steps as `children`, in batches the convention allows; stops at the first failure.
     /// With `focus` (and a server that takes it), new top-level todos also go in today's focus.
-    /// Returns how many of `items` went out whole, and the error if any.
-    func addTodos(_ items: [NewTodo], focus: Bool = false) async -> (sent: Int, error: Error?) {
+    /// Returns how many of `items` went out whole, what the server couldn't do with the added ones, and the error if any.
+    func addTodos(_ items: [NewTodo], focus: Bool = false) async -> (sent: Int, notice: String?, error: Error?) {
         var sent = 0
+        var notice: String?
         var batch: [[String: Any]] = []
         var batchItems = 0
         let underParent = supports(.parentID)
@@ -187,14 +196,14 @@ final class TodoService {
         for item in items {
             let pieces = Self.payload(for: item, underParent: underParent, focus: toFocus)
             if !batch.isEmpty && batch.count + pieces.count > Self.addBatchSize {
-                do { try await add(batch) } catch { return (sent, error) }
+                do { notice = try await add(batch) ?? notice } catch { return (sent, notice, error) }
                 sent += batchItems
                 batch = []
                 batchItems = 0
             }
             if pieces.count > Self.addBatchSize { // many steps for one existing todo: several calls
                 for start in stride(from: 0, to: pieces.count, by: Self.addBatchSize) {
-                    do { try await add(Array(pieces[start..<min(start + Self.addBatchSize, pieces.count)])) } catch { return (sent, error) }
+                    do { notice = try await add(Array(pieces[start..<min(start + Self.addBatchSize, pieces.count)])) ?? notice } catch { return (sent, notice, error) }
                 }
                 sent += 1
                 continue
@@ -203,10 +212,10 @@ final class TodoService {
             batchItems += 1
         }
         if !batch.isEmpty {
-            do { try await add(batch) } catch { return (sent, error) }
+            do { notice = try await add(batch) ?? notice } catch { return (sent, notice, error) }
             sent += batchItems
         }
-        return (sent, nil)
+        return (sent, notice, nil)
     }
 
     private static let addBatchSize = 10
@@ -227,12 +236,31 @@ final class TodoService {
         return [first] + item.children.dropFirst(maxChildren).map { ["title": $0] }
     }
 
-    private func add(_ items: [[String: Any]]) async throws {
+    /// Returns what went wrong after the todos were saved, if anything.
+    private func add(_ items: [[String: Any]]) async throws -> String? {
         var arguments: [String: Any] = ["items": items]
         // The server picks "today" from the user's own clock and offset.
         if items.contains(where: { $0["focus"] as? Bool == true }) { arguments["now"] = Self.now() }
         let result = try await call("add_todo", arguments)
-        if result.isError { throw MCPError.rpc(result.text.isEmpty ? String(localized: "Couldn't add the todo") : result.text) }
+        guard result.isError else { return nil }
+        if Self.savedDespiteError(result) { return String(localized: "Added, but not to today's focus") }
+        throw MCPError.rpc(result.text.isEmpty ? String(localized: "Couldn't add the todo") : result.text)
+    }
+
+    /// An error that still lists what was `added`: the todos are on the server, only putting them in focus failed.
+    static func savedDespiteError(_ result: MCPToolResult) -> Bool {
+        result.isError && (result.structured["added"] as? [Any])?.isEmpty == false
+    }
+
+    /// The call broke off without the server's answer, so it may have been carried out.
+    static func mayHaveArrived(_ error: Error) -> Bool {
+        switch error {
+        case let error as URLError:
+            return ![.notConnectedToInternet, .cannotFindHost, .cannotConnectToHost].contains(error.code)
+        case MCPError.http(let code): return code >= 500
+        case MCPError.badResponse: return true
+        default: return false
+        }
     }
 
     /// The current time in ISO 8601 with the local UTC offset (e.g. 2026-12-05T10:00:00+09:00).

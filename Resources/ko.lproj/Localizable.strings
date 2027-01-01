@@ -10,6 +10,7 @@
 "Add a picture" = "사진 넣기";
 "Add your own shortcuts" = "나만의 단축어 추가";
 "Added %lld" = "추가 %lld";
+"Added, but not to today's focus" = "추가했지만 오늘 포커스에는 넣지 못했어요";
 "Address to open (Enter opens it in Safari)" = "열 주소 (Enter로 Safari에서 열기)";
 "Appearance" = "모양";
 "Available only when installed as an .app" = ".app으로 설치한 경우에만 사용할 수 있어요";

@@ -177,10 +177,22 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
     private var loadError: String?
     private var sending = false
     private var reloadGeneration = 0
+    /// What the list had before a send that broke off without an answer.
+    struct Unconfirmed {
+        let known: Set<String>
+        /// Whether `known` is today's focus: only the same kind of list tells what's new in it.
+        let isFocus: Bool
+    }
+    /// Lines that turn up in the next list did arrive, and aren't sent again.
+    var unconfirmed: Unconfirmed?
     /// A list arrived mid-composition; shown once the composition ends.
     private var pendingRender = false
     /// Whether `todos` is today's focus list (nil before the first list).
     private var listedFocus: Bool?
+    /// Every id in the last list.
+    private var listedIDs: Set<String> = []
+    /// The last list was cut off, so a todo missing from it may still be open.
+    private var listedTruncated = false
     /// Why the focus list is empty, for the footer.
     private var focusNote: String?
 
@@ -262,7 +274,10 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         if server != TodoService.shared.serverURL {
             server = TodoService.shared.serverURL
             todos = nil
+            listedIDs = []
+            listedTruncated = false
             draft = loadDraft()
+            unconfirmed = nil
             render()
         }
         reloadGeneration += 1
@@ -275,17 +290,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
                 guard let self, generation == self.reloadGeneration else { return }
                 self.loading = false
                 self.loadError = nil
-                self.listedFocus = listing.isFocus
-                self.focusNote = nil
-                if listing.isFocus && listing.focusDate != Self.dayKey() {
-                    // The server's list is from another day: the app hasn't picked today's yet.
-                    self.todos = []
-                    self.focusNote = String(localized: "Today's focus hasn't been picked yet")
-                } else {
-                    self.todos = listing.todos
-                    if listing.isFocus && listing.todos.isEmpty { self.focusNote = String(localized: "Today's focus is empty") }
-                }
-                self.render()
+                self.show(listing)
             } catch {
                 guard let self, generation == self.reloadGeneration else { return }
                 self.loading = false
@@ -295,19 +300,70 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         }
     }
 
+    func show(_ listing: TodoService.Listing) {
+        dropArrived(in: listing)
+        listedFocus = listing.isFocus
+        listedIDs = Set(listing.todos.map(\.id))
+        listedTruncated = listing.truncated
+        focusNote = nil
+        if listing.isFocus && listing.focusDate != Self.dayKey() {
+            // The server's list is from another day: the app hasn't picked today's yet.
+            todos = []
+            focusNote = String(localized: "Today's focus hasn't been picked yet")
+        } else {
+            todos = listing.todos
+            if listing.isFocus && listing.todos.isEmpty { focusNote = String(localized: "Today's focus is empty") }
+        }
+        render()
+    }
+
+    private func dropArrived(in listing: TodoService.Listing) {
+        guard let last = unconfirmed, last.isFocus == listing.isFocus else { return }
+        draft.added = Self.removingArrived(from: draft.added, known: last.known, listed: listing.todos,
+                                           underParent: TodoService.shared.supports(.parentID))
+        unconfirmed = nil
+    }
+
+    /// The new lines still to send: the ones whose title shows up as a todo that wasn't `known` are already there.
+    /// A line with many steps goes out in several calls, so each part is looked up on its own.
+    static func removingArrived(from added: [NewTodo], known: Set<String>, listed: [RemoteTodo], underParent: Bool = true) -> [NewTodo] {
+        var arrived = listed.filter { !known.contains($0.id) }
+        return added.flatMap { new -> [NewTodo] in
+            let parts = TodoService.payload(for: new, underParent: underParent)
+            let left = parts.filter { part in
+                guard let index = arrived.firstIndex(where: {
+                    $0.title == part["title"] as? String
+                        && (new.parentID == nil || $0.parentID == nil || $0.parentID == new.parentID)
+                }) else { return true }
+                arrived.remove(at: index)
+                return false
+            }
+            if left.count == parts.count { return [new] }
+            return left.map { part in
+                NewTodo(title: part["title"] as? String ?? "",
+                        children: (part["children"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String },
+                        parentID: new.parentID)
+            }
+        }
+    }
+
+    /// Fits the draft to the list: marks on todos that are gone are dropped.
+    private func settleDraft() {
+        guard let todos else { return }
+        let visible = Set(todos.map(\.id))
+        draft.done = draft.done.filter(visible.contains) // done elsewhere meanwhile
+        for index in draft.added.indices where draft.added[index].parentID.map({ !visible.contains($0) }) ?? false {
+            draft.added[index].parentID = nil // its todo is gone: added on its own
+        }
+        saveDraft()
+    }
+
     /// Rebuilds the text from the list and the draft, keeping the caret on the line it was on.
     private func render() {
         if textView.hasMarkedText() { pendingRender = true; return }
         pendingRender = false
         guard let storage = textView.textStorage else { return }
-        if let todos {
-            let ids = Set(todos.map(\.id))
-            draft.done = draft.done.filter(ids.contains) // done elsewhere meanwhile
-            for index in draft.added.indices where draft.added[index].parentID.map({ !ids.contains($0) }) ?? false {
-                draft.added[index].parentID = nil // its todo is gone: added on its own
-            }
-            saveDraft()
-        }
+        settleDraft()
         let text = storage.string as NSString
         let caret = min(textView.selectedRange().location, text.length)
         let caretLine = text.lineRange(for: NSRange(location: caret, length: 0))
@@ -348,7 +404,11 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             onToast?(String(localized: "Nothing to send"), String(localized: "Check a box or write a new line, then ⌘↩"), .info)
             return
         }
+        // Lines typed in today's focus go in today's focus, so they stay on the list they were typed in.
+        let toFocus = listedFocus == true
         sending = true
+        reloadGeneration += 1 // a list on its way could change under the send
+        loading = false
         textView.isEditable = false
         updateFooter()
         Task { [weak self] in
@@ -356,6 +416,30 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             var failed: [String] = []
             var completed = 0
             var problem: String?
+            var outgoing = outgoing
+            if let self, let last = self.unconfirmed {
+                // The last send got no answer: see what arrived before sending the rest.
+                do {
+                    let listing = try await TodoService.shared.listTodos(focus: last.isFocus)
+                    if listing.isFocus == toFocus {
+                        self.show(listing)
+                    } else {
+                        self.dropArrived(in: listing)
+                        self.render()
+                    }
+                    outgoing = self.draft
+                } catch {
+                    self.sending = false
+                    self.textView.isEditable = true
+                    self.updateFooter()
+                    self.onToast?(TodoService.message(for: error), String(localized: "⌘↩ again for the rest"), .warning)
+                    return
+                }
+            }
+            // Without a whole list from before, an old todo with the same title would pass for a new line.
+            let before = self.flatMap { view in
+                view.todos == nil || view.listedTruncated ? nil : Unconfirmed(known: view.listedIDs, isFocus: toFocus)
+            }
             for id in outgoing.done {
                 switch await TodoService.shared.completeTodo(id: id) {
                 case .completed:
@@ -368,8 +452,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
                     problem = problem ?? message
                 }
             }
-            // Lines typed in today's focus go in today's focus, so they stay on the list they were typed in.
-            let (sentItems, error) = await TodoService.shared.addTodos(outgoing.added, focus: self?.listedFocus == true)
+            let (sentItems, notice, error) = await TodoService.shared.addTodos(outgoing.added, focus: toFocus)
             let added = outgoing.added.prefix(sentItems).reduce(0) { $0 + 1 + $1.children.count }
             if let error { problem = problem ?? TodoService.message(for: error) }
 
@@ -378,8 +461,13 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             self.textView.isEditable = true
             self.draft = TodoDraft(done: failed, added: Array(outgoing.added.dropFirst(sentItems)))
             self.saveDraft()
+            if let error, TodoService.mayHaveArrived(error) { self.unconfirmed = before }
             // Off the screen right away, so a failed reload can't leave them to be sent twice.
-            if let todos = self.todos { self.todos = Self.removing(gone, from: todos) }
+            if let todos = self.todos {
+                let left = Self.removing(gone, from: todos)
+                self.listedIDs.subtract(Set(todos.map(\.id)).subtracting(left.map(\.id)))
+                self.todos = left
+            }
             self.render()
 
             var parts: [String] = []
@@ -388,7 +476,9 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             if let problem {
                 self.onToast?(problem, (parts.isEmpty ? "" : String(localized: "\(parts.joined(separator: " · ")) sent · ")) + String(localized: "⌘↩ again for the rest"), .warning)
             } else {
-                if parts.isEmpty {
+                if let notice {
+                    self.onToast?(notice, parts.joined(separator: " · "), .warning)
+                } else if parts.isEmpty {
                     self.onToast?(String(localized: "Reloaded the list"), String(localized: "It changed on another device"), .info)
                 } else {
                     self.onToast?(String(localized: "Sent"), parts.joined(separator: " · "), .success)
@@ -494,19 +584,27 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         textView.setSelectedRange(NSRange(location: max(line.location, selection.location + shift), length: selection.length))
     }
 
-    /// The lines with the todo each shows. A line split by Return keeps its todo on the first half only.
+    /// The lines with the todo each shows. A line split by Return keeps its todo on the first half only,
+    /// or on the second when the first is left empty (Return before the title).
     private func currentLines() -> [TodoSheet.Line] {
         guard let storage = textView.textStorage else { return [] }
         let text = storage.string as NSString
         var seen = Set<String>()
         var lines: [TodoSheet.Line] = []
         var copies: [NSRange] = []
+        var lastRange = NSRange(location: 0, length: 0)
         text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byLines) { line, range, _, _ in
+            defer { lastRange = range }
             var lineID: String?
             storage.enumerateAttribute(Self.idKey, in: range) { value, run, _ in
                 guard let id = value as? String else { return }
                 if lineID == nil, !seen.contains(id) {
                     lineID = id
+                } else if lineID == nil, let last = lines.last, last.id == id,
+                          TodoSheet.parse(last.text).title.isEmpty, !TodoSheet.parse(line ?? "").title.isEmpty {
+                    lineID = id
+                    lines[lines.count - 1] = TodoSheet.Line(text: last.text, id: nil)
+                    copies.append(lastRange)
                 } else if id != lineID {
                     copies.append(run)
                 }
