@@ -184,6 +184,59 @@ final class TodoSheetTests: XCTestCase {
     }
 
     @MainActor
+    func testSectionOptionComesFromTheToolSchema() {
+        let schemas: [String: [String: Any]] = [
+            "add_todo": ["properties": ["items": ["items": ["properties": ["title": [:], "sectionId": [:]]]]]],
+            "list_todos": ["properties": ["sectionId": [:]]],
+        ]
+        XCTAssertEqual(TodoService.options(in: schemas), [.listSection, .addToSection])
+    }
+
+    @MainActor
+    func testListingReadsSectionsWhenSent() throws {
+        let todos: [[String: Any]] = [["id": "a", "title": "Plan", "sectionId": "s1"], ["id": "b", "title": "Mail", "sectionId": NSNull()]]
+        let listing = try TodoService.listing(from: ["todos": todos, "sections": [["id": "s1", "title": "Work", "tab": "x"],
+                                                                                  ["id": "s2", "title": "Empty"]]], isFocus: false)
+        XCTAssertEqual(listing.sections, [TodoSection(id: "s1", title: "Work"), TodoSection(id: "s2", title: "Empty")])
+        XCTAssertEqual(listing.todos.map(\.sectionID), ["s1", nil])
+        let plain = try TodoService.listing(from: ["todos": [["id": "a", "title": "Plan"]]], isFocus: false)
+        XCTAssertNil(plain.sections)
+        XCTAssertNil(plain.todos[0].sectionID)
+    }
+
+    @MainActor
+    func testSectionKeepsItsTodosAndEverythingUnderThem() {
+        let listed = [
+            RemoteTodo(id: "step", title: "Step", parentID: "b"),
+            RemoteTodo(id: "a", title: "Plan", parentID: nil, sectionID: "s1"),
+            RemoteTodo(id: "b", title: "Outline", parentID: "a"),
+            RemoteTodo(id: "c", title: "Mail", parentID: nil, sectionID: "s2"),
+            RemoteTodo(id: "d", title: "Loose", parentID: nil),
+        ]
+        XCTAssertEqual(TodoEditorView.todos(listed, inSection: "s1").map(\.id), ["step", "a", "b"])
+        XCTAssertEqual(TodoEditorView.todos(listed, inSection: "none"), [])
+    }
+
+    @MainActor
+    func testOnlyTopLevelTodosCarryTheSection() {
+        let item = NewTodo(title: "Trip", children: (1...12).map { "s\($0)" })
+        let payload = TodoService.payload(for: item, underParent: true, sectionID: "s1")
+        XCTAssertEqual(payload.map { $0["sectionId"] as? String }, ["s1", "s1", "s1"])
+        XCTAssertNil((payload[0]["children"] as? [[String: Any]])?[0]["sectionId"])
+        let step = NewTodo(title: "Intro", parentID: "a")
+        XCTAssertNil(TodoService.payload(for: step, underParent: true, sectionID: "s1")[0]["sectionId"])
+        XCTAssertEqual(TodoService.payload(for: step, underParent: false, sectionID: "s1")[0]["sectionId"] as? String, "s1")
+        XCTAssertNil(TodoService.payload(for: item, underParent: true)[0]["sectionId"])
+    }
+
+    @MainActor
+    func testHeaderNamesTheListedSection() {
+        XCTAssertEqual(TodoEditorView.headerText(focus: false), "All Todos")
+        XCTAssertEqual(TodoEditorView.headerText(focus: false, section: "Work"), "Work")
+        XCTAssertTrue(TodoEditorView.headerText(focus: true, section: "Work").hasPrefix("Today Focus · "))
+    }
+
+    @MainActor
     func testDayKeyIsTheLocalDate() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Seoul")!
@@ -294,6 +347,46 @@ final class TodoEditorTests: XCTestCase {
         text.insertText("전", replacementRange: NSRange(location: NSNotFound, length: 0))
         XCTAssertEqual(text.string, "- [ ] a\n- [ ] b\n- [ ] 환전\n- [ ] ")
         XCTAssertEqual(view.draft.added, [NewTodo(title: "환전")])
+    }
+
+    func testSwitchingSectionsKeepsWhatIsNotSent() {
+        defer { Settings.shared.todoSectionID = nil }
+        let all = TodoService.Listing(todos: [
+            RemoteTodo(id: "1", title: "a", parentID: nil, sectionID: "s1"),
+            RemoteTodo(id: "2", title: "b", parentID: nil, sectionID: "s2"),
+        ], isFocus: false, focusDate: nil, sections: [TodoSection(id: "s1", title: "One"), TodoSection(id: "s2", title: "Two")])
+        let view = TodoEditorView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        view.baseAttributes = { [.font: NSFont.systemFont(ofSize: 14)] }
+        view.show(all)
+        // "- [ ] a\n- [ ] b\n- [ ] ", from the end so the ranges hold
+        view.textView.insertText("new", replacementRange: NSRange(location: 22, length: 0))
+        view.textView.insertText("\n\t- [ ] step", replacementRange: NSRange(location: 15, length: 0))
+        view.textView.insertText("x", replacementRange: NSRange(location: 11, length: 1))
+        view.textView.insertText("x", replacementRange: NSRange(location: 3, length: 1))
+        let full = view.draft
+        XCTAssertEqual(full, TodoDraft(done: ["1", "2"], added: [NewTodo(title: "step", parentID: "2"), NewTodo(title: "new")]))
+
+        Settings.shared.todoSectionID = "s1"
+        view.show(all)
+        XCTAssertEqual(view.textView.string, "- [x] a\n- [ ] new\n- [ ] ")
+        XCTAssertEqual(view.draft, TodoDraft(done: ["1"], added: [NewTodo(title: "new")]))
+        view.textView.insertText("!", replacementRange: NSRange(location: 17, length: 0)) // typing leaves the rest alone
+        XCTAssertEqual(view.draft, TodoDraft(done: ["1"], added: [NewTodo(title: "new!")]))
+
+        Settings.shared.todoSectionID = nil
+        view.show(all)
+        XCTAssertEqual(Set(view.draft.done), Set(full.done))
+        XCTAssertEqual(Set(view.draft.added.map(\.title)), ["step", "new!"])
+        XCTAssertEqual(view.draft.added.first { $0.title == "step" }?.parentID, "2")
+
+        // Done elsewhere while its section was off the screen: the mark goes, the line stays as its own todo.
+        Settings.shared.todoSectionID = "s1"
+        view.show(all)
+        var less = all
+        less.todos.removeLast()
+        view.show(less)
+        XCTAssertEqual(view.draft.done, ["1"])
+        XCTAssertEqual(view.draft.added.first { $0.title == "step" }, NewTodo(title: "step"))
     }
 
     func testErrorAfterSavingCountsAsAdded() {

@@ -12,6 +12,7 @@
 "Added %lld" = "추가 %lld";
 "Added, but not to today's focus" = "추가했지만 오늘 포커스에는 넣지 못했어요";
 "Address to open (Enter opens it in Safari)" = "열 주소 (Enter로 Safari에서 열기)";
+"All" = "전체";
 "Appearance" = "모양";
 "Available only when installed as an .app" = ".app으로 설치한 경우에만 사용할 수 있어요";
 "Background" = "배경색";
@@ -124,6 +125,7 @@
 "Run box · ▶ or ⌘↩ runs it in Terminal" = "실행 박스 · ▶ 또는 ⌘↩로 터미널에서 실행";
 "Run in Terminal" = "터미널에서 실행";
 "Run in Terminal (⌘↩)" = "터미널에서 실행 (⌘↩)";
+"Section" = "섹션";
 "Sending…" = "보내는 중…";
 "Sends checked todos and new lines at once" = "체크한 할 일 완료 · 새 줄 추가를 한 번에 보내기";
 "Sent" = "보냈어요";

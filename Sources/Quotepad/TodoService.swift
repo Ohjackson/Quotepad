@@ -5,6 +5,14 @@ struct RemoteTodo: Equatable {
     let id: String
     let title: String
     let parentID: String?
+    /// The section of the server's list it's in, when the server sends sections.
+    var sectionID: String? = nil
+}
+
+/// One section of the server's todo list.
+struct TodoSection: Codable, Equatable {
+    let id: String
+    let title: String
 }
 
 enum CompletionOutcome {
@@ -82,6 +90,10 @@ final class TodoService {
         case parentID = "parentId"
         /// `add_todo` items with `focus` (and `now`): the new todo also goes in today's focus.
         case addToFocus = "add_todo.focus"
+        /// `add_todo` items with `sectionId`: the new todo goes in that section.
+        case addToSection = "add_todo.sectionId"
+        /// `list_todos {"sectionId": "…"}`: only that section's todos, for a list the server cuts off.
+        case listSection = "list_todos.sectionId"
     }
 
     func supports(_ option: Option) -> Bool { Settings.shared.mcpTodoOptions.contains(option.rawValue) }
@@ -89,15 +101,23 @@ final class TodoService {
     /// The todo tab shows today's focus list.
     var listsFocus: Bool { supports(.focus) && Settings.shared.todoListFocus }
 
+    /// The section chosen in Settings; nil for all of them, and with today's focus.
+    var selectedSection: TodoSection? {
+        guard !listsFocus else { return nil }
+        return Settings.shared.mcpTodoSections?.first { $0.id == Settings.shared.todoSectionID }
+    }
+
     static func options(in schemas: [String: [String: Any]]) -> [Option] {
         func properties(_ schema: Any?) -> [String: Any] {
             (schema as? [String: Any])?["properties"] as? [String: Any] ?? [:]
         }
         var options: [Option] = []
         if properties(schemas["list_todos"])["focus"] != nil { options.append(.focus) }
+        if properties(schemas["list_todos"])["sectionId"] != nil { options.append(.listSection) }
         let item = (properties(schemas["add_todo"])["items"] as? [String: Any])?["items"]
         if properties(item)["parentId"] != nil { options.append(.parentID) }
         if properties(item)["focus"] != nil { options.append(.addToFocus) }
+        if properties(item)["sectionId"] != nil { options.append(.addToSection) }
         return options
     }
 
@@ -121,10 +141,12 @@ final class TodoService {
             do {
                 let credentials = try await OAuth.connect(endpoint: url)
                 try Task.checkCancellation()
-                if let old = serverURL, old != trimmed { CredentialStore.delete(old) }
+                let old = serverURL
+                if let old, old != trimmed { CredentialStore.delete(old) }
                 CredentialStore.save(credentials, for: trimmed)
                 Settings.shared.mcpServerURL = trimmed
                 client = nil
+                if old != trimmed { forgetSections() }
                 try await ensureReady()
                 update(.connected, justConnected: true)
             } catch {
@@ -143,17 +165,20 @@ final class TodoService {
         Settings.shared.mcpSupportsTodos = false
         Settings.shared.mcpTodoOptions = []
         client = nil
+        forgetSections()
         update(.disconnected)
     }
 
     // MARK: - Todo convention
 
     struct Listing {
-        let todos: [RemoteTodo]
+        var todos: [RemoteTodo]
         /// Listed as today's focus.
         let isFocus: Bool
         /// With focus: the day (yyyy-MM-dd) the server's focus list was picked for; nil if never.
         let focusDate: String?
+        /// The list's sections, in order; nil if the server sends none.
+        var sections: [TodoSection]? = nil
         /// The server left todos out because the list is too long.
         var truncated = false
     }
@@ -161,10 +186,21 @@ final class TodoService {
     /// `focus`: today's focus or the main list, whichever Settings says.
     func listTodos(focus: Bool? = nil) async throws -> Listing {
         try await ensureReady()
+        let server = serverURL
         let focus = focus ?? listsFocus
         let result = try await call("list_todos", focus ? ["focus": true] : ["includeBacklog": false])
         if result.isError { throw MCPError.rpc(result.text) }
-        return try Self.listing(from: result.structured, isFocus: focus)
+        var listing = try Self.listing(from: result.structured, isFocus: focus)
+        if !focus && server == serverURL { remember(listing.sections) }
+        if !focus, listing.truncated, supports(.listSection),
+           let section = listing.sections?.first(where: { $0.id == Settings.shared.todoSectionID }) {
+            // The chosen section may be in the part that was left out.
+            let rest = try await call("list_todos", ["includeBacklog": false, "sectionId": section.id])
+            if rest.isError { throw MCPError.rpc(rest.text) }
+            let ids = Set(listing.todos.map(\.id))
+            listing.todos += try Self.listing(from: rest.structured, isFocus: false).todos.filter { !ids.contains($0.id) }
+        }
+        return listing
     }
 
     static func listing(from structured: [String: Any], isFocus: Bool) throws -> Listing {
@@ -173,10 +209,39 @@ final class TodoService {
         }
         let todos: [RemoteTodo] = items.compactMap { item in
             guard let id = item["id"] as? String, let title = item["title"] as? String else { return nil }
-            return RemoteTodo(id: id, title: title, parentID: item["parentId"] as? String)
+            return RemoteTodo(id: id, title: title, parentID: item["parentId"] as? String, sectionID: item["sectionId"] as? String)
         }
-        return Listing(todos: todos, isFocus: isFocus, focusDate: structured["focusDate"] as? String,
+        let sections: [TodoSection]? = (structured["sections"] as? [[String: Any]])?.compactMap { section in
+            guard let id = section["id"] as? String, let title = section["title"] as? String else { return nil }
+            return TodoSection(id: id, title: title)
+        }
+        return Listing(todos: todos, isFocus: isFocus, focusDate: structured["focusDate"] as? String, sections: sections,
                        truncated: structured["truncated"] as? Bool ?? false)
+    }
+
+    /// Reads the list for its sections alone (Settings, before the todo tab was opened).
+    func refreshSections() {
+        guard supportsTodos, !listsFocus else { return }
+        Task { _ = try? await listTodos() }
+    }
+
+    /// Kept so Settings can offer them; a chosen section that's gone means all of them again.
+    private func remember(_ sections: [TodoSection]?) {
+        let settings = Settings.shared
+        let changed = settings.mcpTodoSections != sections
+        if settings.mcpTodoSections == nil, sections != nil, !supports(.addToSection) {
+            client = nil // the server gained sections since the handshake: read its tool schemas again
+        }
+        settings.mcpTodoSections = sections
+        if let sections, let chosen = settings.todoSectionID, !sections.contains(where: { $0.id == chosen }) {
+            settings.todoSectionID = nil
+        }
+        if changed { update(state) }
+    }
+
+    private func forgetSections() {
+        Settings.shared.mcpTodoSections = nil
+        if Settings.shared.todoSectionID != nil { Settings.shared.todoSectionID = nil }
     }
 
     func addTodo(_ title: String) async throws {
@@ -185,16 +250,18 @@ final class TodoService {
 
     /// Sends new todos, their steps as `children`, in batches the convention allows; stops at the first failure.
     /// With `focus` (and a server that takes it), new top-level todos also go in today's focus.
+    /// With `sectionID` (and a server that takes it), new top-level todos go in that section.
     /// Returns how many of `items` went out whole, what the server couldn't do with the added ones, and the error if any.
-    func addTodos(_ items: [NewTodo], focus: Bool = false) async -> (sent: Int, notice: String?, error: Error?) {
+    func addTodos(_ items: [NewTodo], focus: Bool = false, sectionID: String? = nil) async -> (sent: Int, notice: String?, error: Error?) {
         var sent = 0
         var notice: String?
         var batch: [[String: Any]] = []
         var batchItems = 0
         let underParent = supports(.parentID)
         let toFocus = focus && supports(.addToFocus)
+        let section = supports(.addToSection) ? sectionID : nil
         for item in items {
-            let pieces = Self.payload(for: item, underParent: underParent, focus: toFocus)
+            let pieces = Self.payload(for: item, underParent: underParent, focus: toFocus, sectionID: section)
             if !batch.isEmpty && batch.count + pieces.count > Self.addBatchSize {
                 do { notice = try await add(batch) ?? notice } catch { return (sent, notice, error) }
                 sent += batchItems
@@ -225,7 +292,8 @@ final class TodoService {
     /// Typed under an existing todo (and the server takes `parentId`), it and its own steps all become
     /// steps of that todo: steps are one level deep.
     /// With `focus`, the todo itself (not a step) also goes in today's focus.
-    static func payload(for item: NewTodo, underParent: Bool, focus: Bool = false) -> [[String: Any]] {
+    /// With `sectionID`, every top-level todo that goes out gets it; one with a `parentId` never does.
+    static func payload(for item: NewTodo, underParent: Bool, focus: Bool = false, sectionID: String? = nil) -> [[String: Any]] {
         if underParent, let parent = item.parentID {
             return ([item.title] + item.children).map { ["title": $0, "parentId": parent] }
         }
@@ -233,7 +301,9 @@ final class TodoService {
         if focus { first["focus"] = true }
         let children = item.children.prefix(maxChildren).map { ["title": $0] }
         if !children.isEmpty { first["children"] = Array(children) }
-        return [first] + item.children.dropFirst(maxChildren).map { ["title": $0] }
+        let pieces = [first] + item.children.dropFirst(maxChildren).map { ["title": $0] }
+        guard let sectionID else { return pieces }
+        return pieces.map { $0.merging(["sectionId": sectionID]) { _, new in new } }
     }
 
     /// Returns what went wrong after the todos were saved, if anything.

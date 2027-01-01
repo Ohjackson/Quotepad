@@ -190,12 +190,18 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
     /// A list arrived mid-composition; shown once the composition ends.
     private var pendingRender = false
     private var pendingListing: (listing: TodoService.Listing, quietly: Bool)?
+    /// Marks and new lines on todos outside `listedSection`: kept, and not sent, until they're on screen again.
+    private var hiddenDraft = TodoDraft()
     /// Whether `todos` is today's focus list (nil before the first list).
     private var listedFocus: Bool?
-    /// Every id in the last list.
+    /// The one section `todos` is narrowed to; nil for the whole list.
+    private var listedSection: TodoSection?
+    /// Every id in the last list, including the ones outside `listedSection`.
     private var listedIDs: Set<String> = []
     /// The last list was cut off, so a todo missing from it may still be open.
     private var listedTruncated = false
+    /// The section on screen, or the chosen one before the first list.
+    private var shownSection: TodoSection? { listedFocus == nil ? TodoService.shared.selectedSection : listedSection }
     /// Why the focus list is empty, for the footer.
     private var focusNote: String?
 
@@ -275,10 +281,11 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         restyle()
     }
 
-    /// The look changed, or the choice between today's focus and the whole list.
+    /// The look changed, or the choice between today's focus and the whole list, or of its section.
     func settingsChanged() {
         applyFont()
-        if let listedFocus, listedFocus != TodoService.shared.listsFocus, !isHidden { reload() }
+        guard let listedFocus, !isHidden else { return }
+        if listedFocus != TodoService.shared.listsFocus || listedSection?.id != TodoService.shared.selectedSection?.id { reload() }
     }
 
     /// The device's local day, as the app keys its focus list (yyyy-MM-dd).
@@ -295,9 +302,11 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         if server != TodoService.shared.serverURL {
             server = TodoService.shared.serverURL
             todos = nil
+            listedSection = nil
             listedIDs = []
             listedTruncated = false
             draft = loadDraft()
+            hiddenDraft = TodoDraft()
             unconfirmed = nil
             pendingListing = nil
             render()
@@ -329,9 +338,10 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             return
         }
         pendingListing = nil
-        let before = (todos, listedFocus, focusNote, draft)
+        let before = (todos, listedFocus, listedSection, focusNote, draft)
         dropArrived(in: listing)
         listedFocus = listing.isFocus
+        listedSection = listing.isFocus ? nil : listing.sections?.first { $0.id == Settings.shared.todoSectionID }
         listedIDs = Set(listing.todos.map(\.id))
         listedTruncated = listing.truncated
         focusNote = nil
@@ -340,11 +350,27 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             todos = []
             focusNote = String(localized: "Today's focus hasn't been picked yet")
         } else {
-            todos = listing.todos
+            todos = listedSection.map { Self.todos(listing.todos, inSection: $0.id) } ?? listing.todos
             if listing.isFocus && listing.todos.isEmpty { focusNote = String(localized: "Today's focus is empty") }
         }
         settleDraft()
-        if quietly, before == (todos, listedFocus, focusNote, draft) { updateFooter() } else { render() }
+        if quietly, before == (todos, listedFocus, listedSection, focusNote, draft) { updateFooter() } else { render() }
+    }
+
+    /// The todos of one section, with everything under them.
+    static func todos(_ todos: [RemoteTodo], inSection id: String) -> [RemoteTodo] {
+        var kept = Set(todos.filter { $0.sectionID == id }.map(\.id))
+        var changed = true
+        while changed {
+            changed = false
+            for todo in todos where !kept.contains(todo.id) {
+                if let parent = todo.parentID, kept.contains(parent) {
+                    kept.insert(todo.id)
+                    changed = true
+                }
+            }
+        }
+        return todos.filter { kept.contains($0.id) }
     }
 
     private func dropArrived(in listing: TodoService.Listing) {
@@ -377,10 +403,20 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         }
     }
 
-    /// Fits the draft to the list: marks on todos that are gone are dropped.
+    /// Fits the draft to the list: marks on todos that are gone are dropped, and what belongs to another
+    /// section is set aside until that section is on screen.
     private func settleDraft() {
         guard let todos else { return }
         let visible = Set(todos.map(\.id))
+        if listedFocus == false { // today's focus doesn't tell what the sections still have
+            draft.done += hiddenDraft.done.filter { !draft.done.contains($0) }
+            draft.added += hiddenDraft.added
+            hiddenDraft = TodoDraft()
+            hiddenDraft.done = draft.done.filter { !visible.contains($0) && (listedIDs.contains($0) || listedTruncated) }
+            let isHidden = { (new: NewTodo) in new.parentID.map { !visible.contains($0) && self.listedIDs.contains($0) } ?? false }
+            hiddenDraft.added = draft.added.filter(isHidden)
+            draft.added.removeAll(where: isHidden)
+        }
         draft.done = draft.done.filter(visible.contains) // done elsewhere meanwhile
         for index in draft.added.indices where draft.added[index].parentID.map({ !visible.contains($0) }) ?? false {
             draft.added[index].parentID = nil // its todo is gone: added on its own
@@ -434,10 +470,10 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             onToast?(String(localized: "Nothing to send"), String(localized: "Check a box or write a new line, then ⌘↩"), .info)
             return
         }
-        // Lines typed in today's focus go in today's focus, so they stay on the list they were typed in.
-        let toFocus = listedFocus == true
+        // Lines typed in today's focus or in a section go there, so they stay on the list they were typed in.
+        let (toFocus, section) = (listedFocus == true, shownSection?.id)
         sending = true
-        reloadGeneration += 1 // a list on its way could change under the send
+        reloadGeneration += 1 // a list on its way could switch the section under the send
         loading = false
         textView.isEditable = false
         updateFooter()
@@ -482,7 +518,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
                     problem = problem ?? message
                 }
             }
-            let (sentItems, notice, error) = await TodoService.shared.addTodos(outgoing.added, focus: toFocus)
+            let (sentItems, notice, error) = await TodoService.shared.addTodos(outgoing.added, focus: toFocus, sectionID: section)
             let added = outgoing.added.prefix(sentItems).reduce(0) { $0 + 1 + $1.children.count }
             if let error { problem = problem ?? TodoService.message(for: error) }
 
@@ -663,9 +699,9 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             at: textView.selectedRange().location, in: textView.string as NSString, base: baseAttributes())
     }
 
-    /// What the list is: today's focus (with the date) or every open todo.
-    static func headerText(focus: Bool, date: Date = Date()) -> String {
-        guard focus else { return "All Todos" }
+    /// What the list is: today's focus (with the date), one section, or every open todo.
+    static func headerText(focus: Bool, section: String? = nil, date: Date = Date()) -> String {
+        guard focus else { return section ?? "All Todos" }
         return "Today Focus · " + headerDate.string(from: date)
     }
 
@@ -677,7 +713,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
     }()
 
     private func updateFooter() {
-        header.stringValue = Self.headerText(focus: listedFocus ?? TodoService.shared.listsFocus)
+        header.stringValue = Self.headerText(focus: listedFocus ?? TodoService.shared.listsFocus, section: shownSection?.title)
         var parts: [String] = []
         if sending {
             parts.append(String(localized: "Sending…"))
@@ -695,7 +731,9 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         if draft.added.contains(where: { $0.parentID != nil }) && !TodoService.shared.supports(.parentID) {
             parts.append(String(localized: "Lines under existing todos are added on their own"))
         }
-        if listedFocus == true && !TodoService.shared.supports(.addToFocus) && draft.added.contains(where: { $0.parentID == nil }) {
+        let cantAddThere = listedFocus == true && !TodoService.shared.supports(.addToFocus)
+            || shownSection != nil && !TodoService.shared.supports(.addToSection)
+        if cantAddThere && draft.added.contains(where: { $0.parentID == nil }) {
             parts.append(String(localized: "New todos go to the main list"))
         }
         if let focusNote, draft.isEmpty, !sending { parts = [focusNote] }
@@ -720,6 +758,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
 
     private func saveDraft() {
         guard let server else { return }
+        let draft = TodoDraft(done: draft.done + hiddenDraft.done, added: draft.added + hiddenDraft.added)
         if draft.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.draftKey)
         } else if let data = try? JSONEncoder().encode(StoredDraft(server: server, draft: draft)) {

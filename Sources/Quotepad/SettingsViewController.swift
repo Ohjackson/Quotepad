@@ -72,6 +72,9 @@ final class SettingsViewController: NSViewController {
     private let listPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     /// Shown only for a server whose list_todos takes `focus`.
     private var listRow: NSGridRow?
+    private let sectionPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    /// Shown only for a server that sends sections, while the main list is listed.
+    private var sectionRow: NSGridRow?
 
     override func loadView() {
         wireControls()
@@ -110,6 +113,8 @@ final class SettingsViewController: NSViewController {
         row(connectionStatus)
         let listRowIndex = rows.count
         row(String(localized: "Todo list"), listPopup)
+        let sectionRowIndex = rows.count
+        row(String(localized: "Section"), sectionPopup)
         header(String(localized: "Behavior"))
         row(String(localized: "Opens at"), positionPopup)
         row(hideCheckbox)
@@ -124,6 +129,7 @@ final class SettingsViewController: NSViewController {
             grid.row(at: index).yPlacement = .center
         }
         listRow = grid.row(at: listRowIndex)
+        sectionRow = grid.row(at: sectionRowIndex)
         for index in headerRows {
             let headerRow = grid.row(at: index)
             headerRow.mergeCells(in: NSRange(location: 0, length: 2))
@@ -159,6 +165,7 @@ final class SettingsViewController: NSViewController {
     override func viewWillAppear() {
         super.viewWillAppear()
         reloadControls()
+        TodoService.shared.refreshSections() // the todo tab may not have been opened yet
     }
 
     private func wireControls() {
@@ -229,6 +236,12 @@ final class SettingsViewController: NSViewController {
         listPopup.addItems(withTitles: [String(localized: "Today's focus"), String(localized: "Main list")])
         listPopup.target = self
         listPopup.action = #selector(listChanged)
+        sectionPopup.target = self
+        sectionPopup.action = #selector(sectionChanged)
+        sectionPopup.cell?.lineBreakMode = .byTruncatingTail
+        // A long section title is cut off rather than widening the popover.
+        sectionPopup.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        sectionPopup.widthAnchor.constraint(lessThanOrEqualToConstant: 200).isActive = true
         NotificationCenter.default.addObserver(self, selector: #selector(connectionChanged),
                                                name: TodoService.didChange, object: nil)
         reloadConnection()
@@ -265,10 +278,28 @@ final class SettingsViewController: NSViewController {
         connectionStatus.stringValue = status
         listRow?.isHidden = !(service.supportsTodos && service.supports(.focus))
         listPopup.selectItem(at: Settings.shared.todoListFocus ? 0 : 1)
+        reloadSections()
         if isViewLoaded, let stack = view as? NSStackView { // the status can wrap to more lines
             stack.layoutSubtreeIfNeeded()
             preferredContentSize = stack.fittingSize
         }
+    }
+
+    private func reloadSections() {
+        let service = TodoService.shared
+        let sections = settings.mcpTodoSections ?? []
+        sectionRow?.isHidden = !(service.supportsTodos && !service.listsFocus && !sections.isEmpty)
+        // Menu items rather than addItem(withTitle:), which drops a repeated title.
+        let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: String(localized: "All"), action: nil, keyEquivalent: ""))
+        menu.addItem(.separator())
+        for section in sections {
+            let item = NSMenuItem(title: section.title, action: nil, keyEquivalent: "")
+            item.representedObject = section.id
+            menu.addItem(item)
+        }
+        sectionPopup.menu = menu
+        sectionPopup.select(menu.items.first { $0.representedObject as? String == settings.todoSectionID && !$0.isSeparatorItem })
     }
 
     @objc private func connectOrDisconnect() {
@@ -332,6 +363,12 @@ final class SettingsViewController: NSViewController {
 
     @objc private func listChanged() {
         Settings.shared.todoListFocus = listPopup.indexOfSelectedItem == 0
+        reloadConnection() // the Section row goes with the main list
+        TodoService.shared.refreshSections()
+    }
+
+    @objc private func sectionChanged() {
+        settings.todoSectionID = sectionPopup.selectedItem?.representedObject as? String
     }
 
     @objc private func numberingChanged() {

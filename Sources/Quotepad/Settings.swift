@@ -135,6 +135,8 @@ final class Settings {
         static let mcpSupportsTodos = "mcpSupportsTodos"
         static let mcpTodoOptions = "mcpTodoOptions"
         static let todoListFocus = "todoListFocus"
+        static let mcpTodoSections = "mcpTodoSections"
+        static let todoSectionID = "todoSectionID"
         static let resettable = [theme, tint, opacity, fontSize, editorFont, listNumbering, codeShortcuts, snippetShortcuts, commandShortcuts, spellCheck, hideOnFocusLoss, openPosition, showMenuBarIcon]
     }
 
@@ -272,6 +274,18 @@ final class Settings {
     var todoListFocus: Bool {
         get { defaults.object(forKey: Key.todoListFocus) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Key.todoListFocus); changed() }
+    }
+
+    /// The sections of the server's list, as last listed; nil when it sends none.
+    var mcpTodoSections: [TodoSection]? {
+        get { defaults.data(forKey: Key.mcpTodoSections).flatMap { try? JSONDecoder().decode([TodoSection].self, from: $0) } }
+        set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: Key.mcpTodoSections) }
+    }
+
+    /// The one section the todo tab lists; nil for all of them.
+    var todoSectionID: String? {
+        get { defaults.string(forKey: Key.todoSectionID) }
+        set { defaults.set(newValue, forKey: Key.todoSectionID); changed() }
     }
 
     func resetToDefaults() {
