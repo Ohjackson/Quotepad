@@ -76,7 +76,7 @@ To hide the menu bar icon, turn off **Show menu bar icon** in the gear menu (or 
 | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>P</kbd> | Pin / unpin tab |
 | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>[</kbd> / <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>]</kbd> | Previous / next tab |
 | <kbd>⌃</kbd> <kbd>Tab</kbd> / <kbd>⌃</kbd> <kbd>⇧</kbd> <kbd>Tab</kbd> | Next / previous tab |
-| <kbd>⌥</kbd> <kbd>←</kbd> / <kbd>⌥</kbd> <kbd>→</kbd> (also with <kbd>⌘</kbd>) | Previous / next tab |
+| <kbd>⌥</kbd> <kbd>←</kbd> / <kbd>⌥</kbd> <kbd>→</kbd> (also with <kbd>⌘</kbd>) | Previous / next tab, stopping at the first and last one |
 | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>C</kbd> | Copy with the pictures themselves (for apps like Notion) |
 | <kbd>⌘</kbd> <kbd>,</kbd> | Settings |
 | <kbd>Esc</kbd> | Hide the panel |
