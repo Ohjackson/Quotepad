@@ -244,6 +244,16 @@ final class TodoEditorTests: XCTestCase {
         XCTAssertEqual(view.draft, TodoDraft())
     }
 
+    func testQuietReloadOfTheSameListKeepsTheText() {
+        let view = editor(["a"])
+        view.textView.setSelectedRange(NSRange(location: 6, length: 0))
+        view.textView.insertText("x", replacementRange: NSRange(location: 6, length: 0))
+        view.show(listing(["a"]), quietly: true)
+        XCTAssertTrue(view.textView.string.hasPrefix("- [ ] xa"))
+        view.show(listing(["a", "b"]), quietly: true)
+        XCTAssertEqual(view.textView.string, "- [ ] a\n- [ ] b\n- [ ] ")
+    }
+
     func testLinesThatArrivedAreNotSentAgain() {
         let listed = [RemoteTodo(id: "1", title: "a", parentID: nil), RemoteTodo(id: "2", title: "b", parentID: nil)]
         // "a" was there before the send, so a new "a" is still to go out; "b" arrived once.
@@ -271,6 +281,19 @@ final class TodoEditorTests: XCTestCase {
         view.unconfirmed = .init(known: ["id-a"], isFocus: false)
         view.show(listing(["a", "milk"]))
         XCTAssertEqual(view.draft.added, [])
+    }
+
+    func testAListArrivingDuringCompositionKeepsTheText() {
+        let view = editor(["a"])
+        let text = view.textView
+        text.insertText("환", replacementRange: text.selectedRange())
+        text.setMarkedText("저", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(text.hasMarkedText())
+        view.show(listing(["a", "b"]), quietly: true)
+        XCTAssertFalse(text.string.contains("- [ ] b"))
+        text.insertText("전", replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertEqual(text.string, "- [ ] a\n- [ ] b\n- [ ] 환전\n- [ ] ")
+        XCTAssertEqual(view.draft.added, [NewTodo(title: "환전")])
     }
 
     func testErrorAfterSavingCountsAsAdded() {

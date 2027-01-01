@@ -185,8 +185,11 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
     }
     /// Lines that turn up in the next list did arrive, and aren't sent again.
     var unconfirmed: Unconfirmed?
+    private var refreshTimer: Timer?
+    private static let refreshInterval: TimeInterval = 30
     /// A list arrived mid-composition; shown once the composition ends.
     private var pendingRender = false
+    private var pendingListing: (listing: TodoService.Listing, quietly: Bool)?
     /// Whether `todos` is today's focus list (nil before the first list).
     private var listedFocus: Bool?
     /// Every id in the last list.
@@ -240,6 +243,23 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    /// While the tab is on screen, changes made on other devices show up on their own.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        guard window != nil else { return }
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshIfIdle() }
+        }
+    }
+
+    private func refreshIfIdle() {
+        guard window?.isVisible == true, !isHidden, !loading, !sending,
+              !textView.hasMarkedText(), textView.selectedRange().length == 0 else { return }
+        reload(quietly: true)
+    }
+
     override func layout() {
         super.layout()
         let footerHeight: CGFloat = 22
@@ -269,7 +289,8 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
 
     // MARK: - Loading
 
-    func reload() {
+    /// `quietly`: an unchanged list leaves the text (and its undo history) alone.
+    func reload(quietly: Bool = false) {
         guard TodoService.shared.supportsTodos, !sending else { return }
         if server != TodoService.shared.serverURL {
             server = TodoService.shared.serverURL
@@ -278,6 +299,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             listedTruncated = false
             draft = loadDraft()
             unconfirmed = nil
+            pendingListing = nil
             render()
         }
         reloadGeneration += 1
@@ -290,7 +312,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
                 guard let self, generation == self.reloadGeneration else { return }
                 self.loading = false
                 self.loadError = nil
-                self.show(listing)
+                self.show(listing, quietly: quietly)
             } catch {
                 guard let self, generation == self.reloadGeneration else { return }
                 self.loading = false
@@ -300,7 +322,14 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         }
     }
 
-    func show(_ listing: TodoService.Listing) {
+    func show(_ listing: TodoService.Listing, quietly: Bool = false) {
+        if textView.hasMarkedText() { // the text being composed isn't in the draft yet
+            pendingListing = (listing, quietly)
+            updateFooter()
+            return
+        }
+        pendingListing = nil
+        let before = (todos, listedFocus, focusNote, draft)
         dropArrived(in: listing)
         listedFocus = listing.isFocus
         listedIDs = Set(listing.todos.map(\.id))
@@ -314,7 +343,8 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
             todos = listing.todos
             if listing.isFocus && listing.todos.isEmpty { focusNote = String(localized: "Today's focus is empty") }
         }
-        render()
+        settleDraft()
+        if quietly, before == (todos, listedFocus, focusNote, draft) { updateFooter() } else { render() }
     }
 
     private func dropArrived(in listing: TodoService.Listing) {
@@ -523,6 +553,7 @@ final class TodoEditorView: NSView, NSTextViewDelegate {
         restyle()
         updateFooter()
         onChange?()
+        if let (listing, quietly) = pendingListing { show(listing, quietly: quietly) }
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
