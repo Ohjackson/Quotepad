@@ -1119,12 +1119,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
             }
             if key == kVK_ANSI_C, let note = focusedText as? NoteTextView { note.copyWithPictures(); return true }
         case [.command, .option]:
-            if key == kVK_RightArrow { selectRelativeTab(1); return true }
-            if key == kVK_LeftArrow { selectRelativeTab(-1); return true }
+            if key == kVK_RightArrow { selectRelativeTab(1, wraps: false); return true }
+            if key == kVK_LeftArrow { selectRelativeTab(-1, wraps: false); return true }
         // ⌥← ⌥→ switch tabs instead of jumping a word; ⌥⇧← ⌥⇧→ still select by word.
         case .option where focusedText?.hasMarkedText() != true:
-            if key == kVK_RightArrow { selectRelativeTab(1); return true }
-            if key == kVK_LeftArrow { selectRelativeTab(-1); return true }
+            if key == kVK_RightArrow { selectRelativeTab(1, wraps: false); return true }
+            if key == kVK_LeftArrow { selectRelativeTab(-1, wraps: false); return true }
         case .control:
             if key == kVK_Tab { selectRelativeTab(1); return true }
         case [.control, .shift]:
@@ -1220,18 +1220,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         refreshTabBar()
     }
 
-    /// Steps through the tabs in bar order, wrapping around; the pinned todo tab, when shown, comes first.
-    func selectRelativeTab(_ delta: Int) {
+    /// Steps through the tabs in bar order; the pinned todo tab, when shown, comes first.
+    /// The arrow keys stop at the first and last tab, the other shortcuts wrap around.
+    func selectRelativeTab(_ delta: Int, wraps: Bool = true) {
         let pinned = TodoService.shared.supportsTodos ? 1 : 0
         let count = tabs.count + pinned
         guard count > 1 else { return }
         let current = showingTodos ? 0 : selectedIndex + pinned
-        let next = ((current + delta) % count + count) % count
+        let next = Self.tabPosition(from: current, by: delta, count: count, wraps: wraps)
+        guard next != current else { return }
         if next < pinned {
             selectTodos()
         } else {
             selectTab(next - pinned)
         }
+    }
+
+    nonisolated static func tabPosition(from current: Int, by delta: Int, count: Int, wraps: Bool) -> Int {
+        let next = current + delta
+        return wraps ? (next % count + count) % count : min(max(next, 0), count - 1)
     }
 
     @objc func addTabAction() {
